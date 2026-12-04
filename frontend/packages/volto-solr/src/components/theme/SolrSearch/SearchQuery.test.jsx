@@ -1,5 +1,9 @@
-import { queryStateFromParams, queryStateToParams } from './SearchQuery';
-import { bToA } from './base64Helpers';
+import {
+  extraConditionsWithSubject,
+  queryStateFromParams,
+  queryStateToParams,
+} from './SearchQuery';
+import { aToB, bToA } from './base64Helpers';
 
 // polyfill needed because of jsDom version used by jest
 import { TextEncoder, TextDecoder } from 'util';
@@ -34,6 +38,7 @@ describe('SOLR SearchQuery', () => {
         searchword: 'foobar',
         sortOn: 'alphabetic',
         sortOrder: 'reverse',
+        subject: '',
       });
     });
     it('passes extra_conditions through', () => {
@@ -55,7 +60,49 @@ describe('SOLR SearchQuery', () => {
         searchword: '',
         sortOn: 'relevance',
         sortOrder: '',
+        subject: '',
       });
+    });
+    it('passes Subject through', () => {
+      expect(queryStateFromParams({ Subject: 'my page' }).subject).toEqual(
+        'my page',
+      );
+      expect(
+        queryStateToParams({ facetConditions: {}, subject: 'my page' }).Subject,
+      ).toEqual('my page');
+    });
+  });
+  describe('extraConditionsWithSubject', () => {
+    it('keeps extra conditions without a subject', () => {
+      expect(extraConditionsWithSubject('QUJD', '')).toEqual('QUJD');
+      expect(extraConditionsWithSubject(undefined, undefined)).toEqual(
+        undefined,
+      );
+    });
+    it('adds a subject condition', () => {
+      expect(aToB(extraConditionsWithSubject('', 'Übersicht'))).toEqual(
+        '[["Subject","string",{"in":["Übersicht"]}]]',
+      );
+    });
+    it('adds multiple subjects', () => {
+      expect(aToB(extraConditionsWithSubject('', ['a', 'b']))).toEqual(
+        '[["Subject","string",{"in":["a","b"]}]]',
+      );
+    });
+    it('appends to existing extra conditions', () => {
+      const existing = bToA('[["portal_type","string",{"in":["Document"]}]]');
+      expect(aToB(extraConditionsWithSubject(existing, 'a'))).toEqual(
+        '[["portal_type","string",{"in":["Document"]}],' +
+          '["Subject","string",{"in":["a"]}]]',
+      );
+    });
+    it('replaces invalid extra conditions', () => {
+      jest.spyOn(console, 'warn').mockImplementation(jest.fn());
+      expect(aToB(extraConditionsWithSubject('not-base64!', 'a'))).toEqual(
+        '[["Subject","string",{"in":["a"]}]]',
+      );
+      // eslint-disable-next-line no-console
+      console.warn.mockRestore();
     });
   });
   describe('queryStateToParams', () => {
