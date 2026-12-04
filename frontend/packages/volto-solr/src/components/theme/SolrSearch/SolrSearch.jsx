@@ -37,7 +37,11 @@ import { SelectLayout } from './SelectLayout';
 import { SearchResultInfo } from './SearchResultInfo';
 import { SearchTabs } from './SearchTabs';
 import { SearchConditions } from './SearchConditions';
-import { queryStateFromParams, queryStateToParams } from './SearchQuery';
+import {
+  extraConditionsWithSubject,
+  queryStateFromParams,
+  queryStateToParams,
+} from './SearchQuery';
 import { VocabProvider } from './vocabs/VocabContext';
 // RAG: TESTING
 import { ragSearch, resetRagSearch } from '../../../actions';
@@ -288,6 +292,10 @@ class SolrSearch extends Component {
     }
     this.props.searchContent('', {
       ...params,
+      extra_conditions: extraConditionsWithSubject(
+        params.extra_conditions,
+        params.Subject,
+      ),
       sort_on: params.sort_on !== 'relevance' ? params.sort_on : '',
       b_start: (this.state.currentPage - 1) * config.settings.defaultPageSize,
       path_prefix: this.searchPathPrefix(params),
