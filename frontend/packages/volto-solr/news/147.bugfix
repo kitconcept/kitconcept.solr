@@ -1,0 +1,1 @@
+Fixed the Solr search page so tag links (`/search?Subject=<tag>`) only show content with that tag. @iFlameing

@@ -75,6 +75,8 @@ jobs:
             spec-pattern: search-file.cy.js
           - name: "Search UI"
             spec-pattern: search-ui.cy.js
+          - name: "Search Subject"
+            spec-pattern: search-subject.cy.js
 
     needs:
         - config

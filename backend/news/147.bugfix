@@ -1,0 +1,1 @@
+A single `portal_type` value of the `@solr` service is read as one type (it was split into characters), and an empty value in a list is ignored. @reebalazs

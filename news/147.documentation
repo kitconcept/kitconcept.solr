@@ -1,0 +1,1 @@
+README: document the `subject` parameter of the `@solr` service, and that `portal_type` is matched on the type title. @reebalazs

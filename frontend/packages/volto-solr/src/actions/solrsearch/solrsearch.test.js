@@ -69,6 +69,119 @@ describe('SOLR search action', () => {
       });
     });
 
+    describe('Subject (tag links)', () => {
+      it('goes to the service as subject, in list form', () => {
+        const action = solrSearchContent('', {
+          SearchableText: 'cows',
+          Subject: 'Chemie',
+        });
+
+        expect(action.type).toEqual(SOLR_SEARCH_CONTENT);
+        expect(action.request.path).toEqual(
+          '/@solr?subject:list=Chemie&q=cows&rows=25',
+        );
+      });
+
+      it('searches without a search term, also without doEmptySearch', () => {
+        const action = solrSearchContent('', { Subject: 'Chemie' });
+
+        expect(action.type).toEqual(SOLR_SEARCH_CONTENT);
+        expect(action.request.path).toEqual(
+          '/@solr?subject:list=Chemie&q=&rows=25',
+        );
+      });
+
+      it('supports several subjects', () => {
+        const action = solrSearchContent('', { Subject: ['Chemie', 'Physik'] });
+
+        expect(action.type).toEqual(SOLR_SEARCH_CONTENT);
+        expect(action.request.path).toEqual(
+          '/@solr?subject:list=Chemie&subject:list=Physik&q=&rows=25',
+        );
+      });
+
+      it('keeps the other options', () => {
+        const action = solrSearchContent('', {
+          Subject: 'Chemie',
+          portal_type: 'Document',
+          extra_conditions: 'QUJD',
+          group_select: '2',
+          sort_on: 'sortable_title',
+        });
+
+        expect(action.request.path).toEqual(
+          '/@solr?portal_type=Document&extra_conditions=QUJD&group_select=2&subject:list=Chemie&q=&rows=25&sort=sortable_title%20asc',
+        );
+      });
+    });
+
+    describe.each(['portal_type', 'Subject'])('%s is not set', (option) => {
+      it.each([
+        ['an empty string', ''],
+        ['an empty list', []],
+        ['a list of empty strings', ['', '']],
+        ['undefined', undefined],
+      ])('with %s, so it is no search', (_, value) => {
+        expect(solrSearchContent('', { [option]: value }).type).toEqual(
+          RESET_SOLR_SEARCH_CONTENT,
+        );
+      });
+
+      it.each([
+        ['a string', 'a'],
+        ['a list', ['a']],
+        ['a list with an empty string', ['', 'a']],
+      ])('but is set with %s, so it is a search', (_, value) => {
+        expect(solrSearchContent('', { [option]: value }).type).toEqual(
+          SOLR_SEARCH_CONTENT,
+        );
+      });
+    });
+
+    describe('url-encoding of the values', () => {
+      const cases = [
+        ['two words', 'two%20words'],
+        ['Große Übersicht', 'Gro%C3%9Fe%20%C3%9Cbersicht'],
+        ['say "hi"', 'say%20%22hi%22'],
+        ['R&D', 'R%26D'],
+        ['#1', '%231'],
+        ['C++', 'C%2B%2B'],
+        ['100%', '100%25'],
+        ['%26', '%2526'],
+        ['a=b', 'a%3Db'],
+        ['a?b', 'a%3Fb'],
+        ['a/b', 'a%2Fb'],
+      ];
+
+      it.each(cases)('portal_type as a string: %s', (value, encoded) => {
+        expect(
+          solrSearchContent('', { portal_type: value }).request.path,
+        ).toEqual(`/@solr?portal_type=${encoded}&q=&rows=25`);
+      });
+
+      it.each(cases)('portal_type as a list: %s', (value, encoded) => {
+        expect(
+          solrSearchContent('', { portal_type: [value, value] }).request.path,
+        ).toEqual(
+          `/@solr?portal_type:list=${encoded}&portal_type:list=${encoded}&q=&rows=25`,
+        );
+      });
+
+      it.each(cases)('Subject as a string: %s', (value, encoded) => {
+        expect(solrSearchContent('', { Subject: value }).request.path).toEqual(
+          `/@solr?subject:list=${encoded}&q=&rows=25`,
+        );
+      });
+
+      it.each(cases)('Subject as a list: %s', (value, encoded) => {
+        expect(
+          solrSearchContent('', { Subject: [value, value] }).request.path,
+        ).toEqual(
+          `/@solr?subject:list=${encoded}&subject:list=${encoded}&q=&rows=25`,
+        );
+      });
+    });
+
     it('can be called with an option that is an array', () => {
       const text = 'cows';
       const url = '/blog';
