@@ -1,3 +1,4 @@
+import castArray from 'lodash/castArray';
 import compact from 'lodash/compact';
 import concat from 'lodash/concat';
 import isArray from 'lodash/isArray';
@@ -12,6 +13,8 @@ export const SOLR_SEARCH_CONTENT = 'SOLR_SEARCH_CONTENT';
 export const RESET_SOLR_SEARCH_CONTENT = 'RESET_SOLR_SEARCH_CONTENT';
 export const COPY_CONTENT_FOR_SOLR = 'COPY_CONTENT_FOR_SOLR';
 
+const hasValue = (value) => castArray(value ?? []).some(identity);
+
 /**
  * Search content function.
  * @function solrSearchContent
@@ -22,7 +25,11 @@ export const COPY_CONTENT_FOR_SOLR = 'COPY_CONTENT_FOR_SOLR';
  */
 export function solrSearchContent(url, options, subrequest = null) {
   let queryArray = [];
-  options = pickBy(options, identity);
+  // The page URL has `Subject` (Volto's tag links), the service `subject`.
+  const { Subject, ...otherOptions } = pickBy(options, identity);
+  options = Subject
+    ? { ...otherOptions, subject: castArray(Subject) }
+    : otherOptions;
   const { settings } = config;
 
   const arrayOptions = pickBy(options, (item) => isArray(item));
@@ -34,10 +41,14 @@ export function solrSearchContent(url, options, subrequest = null) {
   const pathPrefix =
     (options.local || '').toLowerCase() === 'true' && options.path_prefix;
 
+  const hasPortalType = hasValue(options.portal_type);
+  const hasSubject = hasValue(options.subject);
+
   const emptySearchCondition =
     !options.SearchableText &&
-    !options['portal_type'] &&
-    !options['review_state'];
+    !hasPortalType &&
+    !options['review_state'] &&
+    !hasSubject;
 
   if (!options.doEmptySearch && emptySearchCondition) {
     // If none of the conditions are specified, we don't do a server
@@ -83,7 +94,7 @@ export function solrSearchContent(url, options, subrequest = null) {
               return '';
             } else {
               return join(
-                item.map((value) => `${key}:list=${value}`),
+                item.map((value) => `${key}:list=${encodeURIComponent(value)}`),
                 '&',
               );
             }

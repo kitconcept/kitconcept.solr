@@ -54,6 +54,35 @@ def replace_reserved(query):
     return re_replace_reserved.sub(lambda m: m.group(0).lower(), query)
 
 
+def exact_values_condition(fieldname: str, values, param: str) -> str | None:
+    """A filter query for a string field that holds any of the values.
+
+    `values` is the raw request parameter `param`: one value, or a list
+    of them (they are ORed, as the Plone catalog does for a keyword
+    index). Returns None if there is nothing to filter by.
+
+    Each value is one exact term (a keyword may hold spaces, quotes,
+    colons...), so it is quoted. escape() keeps a quote or a backslash
+    inside the value from breaking out of the quoting. The reserved
+    words (AND, OR, NOT) are left alone: inside the quotes they are no
+    operators, and lowercasing them would change the value.
+    """
+    if not values:
+        return None
+    if isinstance(values, str):
+        values = [values]
+    if not isinstance(values, list | tuple) or not all(
+        isinstance(value, str) for value in values
+    ):
+        raise BadRequest(
+            f"Property '{param}' must be a string or a list of strings, if specified"
+        )
+    terms = [f'"{escape(value)}"' for value in values if value]
+    if not terms:
+        return None
+    return f"{fieldname}:({' OR '.join(terms)})"
+
+
 class SolrConfigError(BadRequest):
     pass
 

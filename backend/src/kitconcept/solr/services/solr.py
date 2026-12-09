@@ -3,6 +3,7 @@ from collective.solr.interfaces import ISolrConnectionManager
 from itertools import zip_longest
 from kitconcept.solr.services.solr_highlighting_utils import SolrHighlightingUtils
 from kitconcept.solr.services.solr_utils import escape
+from kitconcept.solr.services.solr_utils import exact_values_condition
 from kitconcept.solr.services.solr_utils import FacetConditions
 from kitconcept.solr.services.solr_utils import get_facet_fields_result
 from kitconcept.solr.services.solr_utils import replace_colon
@@ -279,7 +280,6 @@ class SolrSearch(Service):
         start = form.get("start")
         rows = form.get("rows")
         sort = form.get("sort")
-        portal_type = form.get("portal_type")
         keep_full_solr_response = (
             form.get("keep_full_solr_response", "").lower() == "true"
         )
@@ -347,10 +347,11 @@ class SolrSearch(Service):
                 ]
             if len(path_expr) > 0:
                 d["fq"] = d["fq"] + ["(" + " OR ".join(path_expr) + ")"]
-        if portal_type:
-            # Convert to Type condition.
-            escaped = [f'"{escape(txt)}"' for txt in portal_type]
-            d["fq"] = d["fq"] + [f"Type:({' OR '.join(escaped)})"]
+        # Not tagged, so the tab and facet counts follow these filters.
+        for param, fieldname in (("portal_type", "Type"), ("subject", "Subject")):
+            condition = exact_values_condition(fieldname, form.get(param), param)
+            if condition:
+                d["fq"] = d["fq"] + [condition]
         if lang:
             d["fq"] = d["fq"] + ["Language:(" + escape(lang) + ")"]
 

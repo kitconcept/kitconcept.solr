@@ -281,7 +281,8 @@ The `@solr` service provides full-text search capabilities via Solr.
 | `rows` | integer | Number of results to return. |
 | `sort` | string | Solr sort parameter (e.g., `Title asc`). |
 | `group_select` | integer | Index of the search tab/filter group to use (0-based). Defaults to 0 if filters are configured. |
-| `portal_type` | string[] | Filter by portal type(s). |
+| `portal_type` | string or string[] | Filter by content type(s), matched on the `Type` field, which holds the type title (`Page`, `News Item`, `File`), not the portal type id (`portal_type=Document` finds nothing): an exact, case-sensitive match. One value (`portal_type=Page`), or several that are ORed (`portal_type:list=Page&portal_type:list=File`). |
+| `subject` | string or string[] | Filter by keyword(s), matched on the `Subject` field: an exact, case-sensitive match. One value (`subject=a`), or several that are ORed (`subject:list=a&subject:list=b`). |
 | `path_prefix` | string | Restrict search to a specific path. Use trailing `/` to exclude the folder itself. |
 | `lang` | string | Filter by language code. Mutually exclusive with `is_multilingual`. |
 | `is_multilingual` | boolean | Search across all language folders (default: `true` unless `lang` is specified). |
@@ -295,6 +296,12 @@ The `@solr` service provides full-text search capabilities via Solr.
 
 ```bash
 curl "http://localhost:8080/Plone/@solr?q=chomsky&group_select=0&rows=10"
+```
+
+All the content with a keyword, as the search page shows it for a tag link of Volto (`/search?Subject=<tag>`). No search term is needed; the value is URL-encoded:
+
+```bash
+curl "http://localhost:8080/Plone/@solr?subject=Noam%20Chomsky"
 ```
 
 #### Example Response
