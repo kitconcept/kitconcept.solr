@@ -9,6 +9,18 @@
 
 <!-- towncrier release notes start -->
 
+## 3.0.0a4 (2026-12-09)
+
+
+### New features:
+
+- The `@solr` service filters by keyword with the new `subject` parameter, which the search page uses for the tag links of Volto (`/search?Subject=<tag>`). @reebalazs [#147](https://github.com/kitconcept/kitconcept-solr/issues/147)
+
+
+### Bug fixes:
+
+- A single `portal_type` value of the `@solr` service is read as one type (it was split into characters), and an empty value in a list is ignored. @reebalazs [#147](https://github.com/kitconcept/kitconcept-solr/issues/147)
+
 ## 3.0.0a3 (2026-09-30)
 
 

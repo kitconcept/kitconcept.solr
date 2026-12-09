@@ -7,6 +7,43 @@
 -->
 
 <!-- towncrier release notes start -->
+## 3.0.0a4 (2026-12-09)
+
+### Backend
+
+
+#### New features:
+
+- The `@solr` service filters by keyword with the new `subject` parameter, which the search page uses for the tag links of Volto (`/search?Subject=<tag>`). @reebalazs [#147](https://github.com/kitconcept/kitconcept-solr/issues/147)
+
+
+#### Bug fixes:
+
+- A single `portal_type` value of the `@solr` service is read as one type (it was split into characters), and an empty value in a list is ignored. @reebalazs [#147](https://github.com/kitconcept/kitconcept-solr/issues/147)
+
+
+
+### Frontend
+
+#### Bugfix
+
+- Fixed the Solr search page so tag links (`/search?Subject=<tag>`) only show content with that tag. @iFlameing [#147](https://github.com/kitconcept/kitconcept-solr/issue/147)
+- Fixed the search page so a `portal_type` in its URL is kept when the sorting, the tab or the search word changes. @reebalazs [#147](https://github.com/kitconcept/kitconcept-solr/issue/147)
+- Fixed the search action so an empty `portal_type` (an empty list, or only empty strings) alone no longer triggers a search. @reebalazs [#147](https://github.com/kitconcept/kitconcept-solr/issue/147)
+- Fixed the search action so the values of list-valued search options (e.g. `portal_type`) are URL-encoded. @reebalazs [#147](https://github.com/kitconcept/kitconcept-solr/issue/147)
+- Fixed the search page so `path_prefix` and `is_multilingual` in its URL are kept when the sorting, the tab or the search word changes. @reebalazs [#147](https://github.com/kitconcept/kitconcept-solr/issue/147)
+
+
+
+### Project
+
+
+#### Documentation
+
+- README: document the `subject` parameter of the `@solr` service, and that `portal_type` is matched on the type title. @reebalazs [#147](https://github.com/kitconcept/kitconcept-solr/pull/147)
+
+
+
 ## 3.0.0a3 (2026-09-30)
 
 ### Backend

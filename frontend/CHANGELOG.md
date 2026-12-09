@@ -8,6 +8,16 @@
 
 <!-- towncrier release notes start -->
 
+## 3.0.0-alpha.4 (2026-12-09)
+
+### Bugfix
+
+- Fixed the Solr search page so tag links (`/search?Subject=<tag>`) only show content with that tag. @iFlameing [#147](https://github.com/kitconcept/kitconcept-solr/issue/147)
+- Fixed the search page so a `portal_type` in its URL is kept when the sorting, the tab or the search word changes. @reebalazs [#147](https://github.com/kitconcept/kitconcept-solr/issue/147)
+- Fixed the search action so an empty `portal_type` (an empty list, or only empty strings) alone no longer triggers a search. @reebalazs [#147](https://github.com/kitconcept/kitconcept-solr/issue/147)
+- Fixed the search action so the values of list-valued search options (e.g. `portal_type`) are URL-encoded. @reebalazs [#147](https://github.com/kitconcept/kitconcept-solr/issue/147)
+- Fixed the search page so `path_prefix` and `is_multilingual` in its URL are kept when the sorting, the tab or the search word changes. @reebalazs [#147](https://github.com/kitconcept/kitconcept-solr/issue/147)
+
 ## 3.0.0-alpha.3 (2026-09-30)
 
 ### Bugfix
