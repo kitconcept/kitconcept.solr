@@ -284,7 +284,7 @@ The `@solr` service provides full-text search capabilities via Solr.
 | `portal_type` | string or string[] | Filter by content type(s), matched on the `Type` field, which holds the type title (`Page`, `News Item`, `File`), not the portal type id (`portal_type=Document` finds nothing): an exact, case-sensitive match. One value (`portal_type=Page`), or several that are ORed (`portal_type:list=Page&portal_type:list=File`). |
 | `subject` | string or string[] | Filter by keyword(s), matched on the `Subject` field: an exact, case-sensitive match. One value (`subject=a`), or several that are ORed (`subject:list=a&subject:list=b`). |
 | `path_prefix` | string | Restrict search to a specific path. Use trailing `/` to exclude the folder itself. |
-| `lang` | string | Filter by language code. Mutually exclusive with `is_multilingual`. |
+| `lang` | string | Filter by language code: an exact match on the `Language` field. A value that is no language of a document is not an error: nothing is found. Mutually exclusive with `is_multilingual`. |
 | `is_multilingual` | boolean | Search across all language folders (default: `true` unless `lang` is specified). |
 | `facet_conditions` | string | Base64-encoded JSON for facet filtering, an object keyed by field name. The field names follow the same rules as in `extra_conditions`, and so does a value that does not follow the format. |
 | `extra_conditions` | string | Base64-encoded JSON for date-range and string filters. |
@@ -387,7 +387,7 @@ The `@solr-suggest` service provides autocomplete suggestions.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `query` | string | Search term for suggestions. |
-| `lang` | string | Filter by language code. Mutually exclusive with `is_multilingual`. |
+| `lang` | string | Filter by language code: an exact match on the `Language` field. A value that is no language of a document is not an error: nothing is found. Mutually exclusive with `is_multilingual`. |
 | `is_multilingual` | boolean | Search across all language folders (default: `true` unless `lang` is specified). |
 
 #### Example Request

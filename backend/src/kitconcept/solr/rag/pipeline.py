@@ -46,6 +46,7 @@ from kitconcept.solr.rag.prompt import strip_thinking
 from kitconcept.solr.rag.prompt import SYSTEM_PROMPT
 from kitconcept.solr.services.solr_utils import escape
 from kitconcept.solr.services.solr_utils import replace_reserved
+from kitconcept.solr.services.solr_validation import quoted
 from plone import api
 from zope.component import queryUtility
 
@@ -154,6 +155,27 @@ def get_connection():
     return manager.getConnection() if manager is not None else None
 
 
+def path_filter(path_prefix: str) -> str:
+    """The filter query for the content below a path of the site.
+
+    The path is request input: quoted, so it stays the value of this
+    filter.
+    """
+    portal_path = "/".join(api.portal.get().getPhysicalPath())
+    prefix = portal_path + path_prefix.rstrip("/")
+    return f"path_parents:{quoted(prefix)}"
+
+
+def language_filter(lang: str) -> str:
+    """The filter query for a language (neutral content always matches).
+
+    The language is request input: quoted, so it stays a value of
+    this filter. Escaping alone would not do: it leaves the reserved
+    words (AND, OR, NOT) as they are, and Solr rejects such a query.
+    """
+    return f"Language:({quoted(lang)} OR any)"
+
+
 def format_vector(vector: list[float]) -> str:
     return "[" + ",".join(f"{x:.8f}" for x in vector) + "]"
 
@@ -171,11 +193,9 @@ def search_chunks(
     if extra_filters:
         filter_queries.extend(extra_filters)
     if path_prefix:
-        portal_path = "/".join(api.portal.get().getPhysicalPath())
-        prefix = portal_path + path_prefix.rstrip("/")
-        filter_queries.append(f'path_parents:"{prefix}"')
+        filter_queries.append(path_filter(path_prefix))
     if lang:
-        filter_queries.append(f"Language:({lang} OR any)")
+        filter_queries.append(language_filter(lang))
     response = conn.search(
         q=f"{{!knn f=content_vector topK={TOP_K}}}{format_vector(vector)}",
         fq=filter_queries,
@@ -238,11 +258,9 @@ def search_keyword(
     if extra_filters:
         filter_queries.extend(extra_filters)
     if path_prefix:
-        portal_path = "/".join(api.portal.get().getPhysicalPath())
-        prefix = portal_path + path_prefix.rstrip("/")
-        filter_queries.append(f'path_parents:"{prefix}"')
+        filter_queries.append(path_filter(path_prefix))
     if lang:
-        filter_queries.append(f"Language:({lang} OR any)")
+        filter_queries.append(language_filter(lang))
     response = conn.search(
         q=query,
         fq=filter_queries,

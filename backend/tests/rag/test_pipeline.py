@@ -225,9 +225,26 @@ class TestSearchChunks:
         params = self.search_params(conn, path_prefix="/documents/")
         assert 'path_parents:"/plone/documents"' in params["fq"]
 
+    def test_path_prefix_is_quoted(self, conn):
+        # the path is request input: it stays the value of its filter
+        params = self.search_params(conn, path_prefix='/a" && x:"y\\')
+        assert 'path_parents:"/plone/a\\" && x:\\"y\\\\"' in params["fq"]
+
     def test_language_filter(self, conn):
         params = self.search_params(conn, lang="en")
-        assert "Language:(en OR any)" in params["fq"]
+        assert 'Language:("en" OR any)' in params["fq"]
+
+    def test_language_is_quoted(self, conn):
+        # the language is request input: it stays a value of its filter
+        params = self.search_params(conn, lang='en) && x:"y\\" && Language:(en')
+        assert (
+            'Language:("en) && x:\\"y\\\\\\" && Language:(en" OR any)' in params["fq"]
+        )
+
+    @pytest.mark.parametrize("lang", ["AND", "OR", "NOT", "en AND"])
+    def test_reserved_word_as_language_is_quoted(self, conn, lang):
+        params = self.search_params(conn, lang=lang)
+        assert f'Language:("{lang}" OR any)' in params["fq"]
 
     def test_extra_filters_applied(self, conn):
         # the search dialog's filter chips restrict the grounding
@@ -379,6 +396,16 @@ class TestSearchKeyword:
             solr_response.return_value.results.return_value = []
             search_keyword(conn, "usb stick?", SECURITY_FQ, **kwargs)
         return conn.search.call_args.kwargs
+
+    def test_language_is_quoted(self, conn):
+        params = self.fake_search(conn, lang='en) && x:"y\\" && Language:(en')
+        assert (
+            'Language:("en) && x:\\"y\\\\\\" && Language:(en" OR any)' in params["fq"]
+        )
+
+    def test_path_prefix_is_quoted(self, conn):
+        params = self.fake_search(conn, path_prefix='/a" && x:"y\\')
+        assert 'path_parents:"/plone/a\\" && x:\\"y\\\\"' in params["fq"]
 
     def test_query_is_exact_copy_of_solr_main_query(self, conn):
         """Pin the scoring expression to the @solr main query.

@@ -56,6 +56,14 @@ def contents() -> list:
             container="public-folder",
             _transitions=["publish"],
         ),
+        # A type that the suggestions leave out by default.
+        {
+            "_container": "",
+            "type": "Link",
+            "id": "public-link",
+            "title": "Public link",
+            "_transitions": ["publish"],
+        },
         # Private: an anonymous user must not learn anything about it.
         page(
             "secret-page",

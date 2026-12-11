@@ -10,6 +10,7 @@ from kitconcept.solr.services.solr_utils import replace_colon
 from kitconcept.solr.services.solr_utils import replace_reserved
 from kitconcept.solr.services.solr_utils import SolrConfig
 from kitconcept.solr.services.solr_utils_extra import SolrExtraConditions
+from kitconcept.solr.services.solr_validation import quoted
 from plone import api
 from plone.app.multilingual.interfaces import ITranslatable
 from plone.app.multilingual.interfaces import ITranslationManager
@@ -353,7 +354,9 @@ class SolrSearch(Service):
             if condition:
                 d["fq"] = d["fq"] + [condition]
         if lang:
-            d["fq"] = d["fq"] + ["Language:(" + escape(lang) + ")"]
+            # Quoted: the language is one value of this filter, and
+            # a reserved word (AND, OR, NOT) is no query syntax.
+            d["fq"] = d["fq"] + [f"Language:{quoted(lang)}"]
 
         d["fq"] = d["fq"] + self.facet_conditions.field_conditions_solr
 
