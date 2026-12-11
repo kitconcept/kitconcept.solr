@@ -1,7 +1,9 @@
-"""The input specification of ``extra_conditions`` and ``facet_conditions``.
+"""The input specification of ``extra_conditions``, ``facet_conditions``
+and ``sort``.
 
-This is the specification of what the two parameters accept. Both are
-base64 encoded JSON. A value is either accepted, and then the filters
+This is the specification of what the parameters accept. The two
+conditions parameters are base64 encoded JSON; ``sort`` is described
+in its own section at the end. A value is either accepted, and then the filters
 it gives are listed here exactly, or it is refused with a
 ``400 Bad Request``. A change of an expectation in this module is a
 change of the public interface of the search services.
@@ -26,6 +28,9 @@ accepted input of the service level uses fields of the schema.
 from kitconcept.solr.services.solr_utils import FACET_KEY_SELECTED
 from kitconcept.solr.services.solr_utils import FacetConditions
 from kitconcept.solr.services.solr_utils_extra import SolrExtraConditions
+from kitconcept.solr.services.solr_validation import validate_sort
+from collective.solr.solr import SolrConnection
+from unittest import mock
 from zExceptions import BadRequest
 
 import base64
@@ -800,3 +805,353 @@ class TestService:
                     continue
                 response = get_response("/@solr", {"q": "", param: raw})
                 assert response.json()["response"]["numFound"] == expected, name
+
+
+# --- The sort parameter ----------------------------------------------------
+#
+# A comma separated list of clauses "<field> <direction>". The field is
+# `score` or a field name, with the rules of the field name of a
+# condition. Solr would also read a function as a clause: the service
+# does not pass one on. Every other form that Solr reads is accepted,
+# and is passed on in one form.
+
+# the value of the parameter, and what is sent to Solr
+SORT_ACCEPTED = [
+    ("", ""),
+    ("sortable_title asc", "sortable_title asc"),
+    ("sortable_title desc", "sortable_title desc"),
+    ("effective desc", "effective desc"),
+    ("score desc", "score desc"),
+    ("score asc", "score asc"),
+    ("my_field asc", "my_field asc"),
+    ("my.field-x desc", "my.field-x desc"),
+    ("_field asc", "_field asc"),
+    ("1field asc", "1field asc"),
+    ("Straße asc", "Straße asc"),
+    # several clauses, and the whitespace around the comma
+    ("sortable_title asc,effective desc", "sortable_title asc,effective desc"),
+    ("sortable_title asc, effective desc", "sortable_title asc,effective desc"),
+    ("sortable_title asc ,effective desc", "sortable_title asc,effective desc"),
+    ("sortable_title asc , effective desc", "sortable_title asc,effective desc"),
+    (
+        "portal_type asc,sortable_title asc,effective desc",
+        "portal_type asc,sortable_title asc,effective desc",
+    ),
+    ("score desc, score asc", "score desc,score asc"),
+    # the whitespace between the field and the direction, and around
+    ("effective  desc", "effective desc"),
+    ("effective\tdesc", "effective desc"),
+    ("effective\ndesc", "effective desc"),
+    ("effective\rdesc", "effective desc"),
+    ("effective\u3000desc", "effective desc"),
+    (" sortable_title asc", "sortable_title asc"),
+    ("sortable_title asc ", "sortable_title asc"),
+    ("  sortable_title   desc  ", "sortable_title desc"),
+    ("sortable_title asc\n", "sortable_title asc"),
+    (
+        "sortable_title \t\n asc \n,\t effective \t desc \n",
+        "sortable_title asc,effective desc",
+    ),
+    # the direction in any letter case
+    ("sortable_title ASC", "sortable_title asc"),
+    ("sortable_title Asc", "sortable_title asc"),
+    ("sortable_title DESC", "sortable_title desc"),
+    ("sortable_title DeSc", "sortable_title desc"),
+    ("effective DESC,sortable_title ASC", "effective desc,sortable_title asc"),
+    # the older names of the directions
+    ("sortable_title top", "sortable_title desc"),
+    ("sortable_title bottom", "sortable_title asc"),
+    ("sortable_title TOP", "sortable_title desc"),
+    ("effective top,sortable_title Bottom", "effective desc,sortable_title asc"),
+    # a comma at the very end
+    ("sortable_title asc,", "sortable_title asc"),
+    ("sortable_title asc ,", "sortable_title asc"),
+    ("sortable_title asc,effective desc,", "sortable_title asc,effective desc"),
+]
+
+SORT_REFUSED = [
+    # no clause
+    " ",
+    ",",
+    "asc",
+    "desc",
+    " asc",
+    " desc",
+    # no direction, or another word for it
+    "effective",
+    "sortable_title",
+    "score",
+    "effective descending",
+    "effective reverse",
+    "effective up",
+    "-sortable_title",
+    "+sortable_title",
+    "sortable_title:asc",
+    "sortable_title=asc",
+    # more than a field and a direction
+    "sortable title asc",
+    "sortable_title asc desc",
+    "sortable_title asc nulls last",
+    "sortable_title asc effective desc",
+    # an empty clause
+    ",sortable_title asc",
+    "sortable_title asc,,effective desc",
+    "sortable_title asc,,",
+    "sortable_title asc, ",
+    "sortable_title asc,\n",
+    "sortable_title,effective desc",
+    "sortable_title asc;effective desc",
+    # a space that Solr does not read as whitespace
+    "sortable_title\u00a0asc",
+    "sortable_title asc\u00a0",
+    "sortable_title\u0085asc",
+    "sortable_title\x00asc",
+    # functions
+    "sum(1,2) desc",
+    "sum(path_depth,1) desc",
+    "div(1,path_depth) asc",
+    "field(path_depth) desc",
+    "field(sortable_title) asc",
+    "top(sortable_title) asc",
+    "ms(NOW,effective) asc",
+    "if(exists(path_depth),1,0) desc",
+    "score() desc",
+    # functions with a query of their own
+    "query($qq) desc",
+    "query({!v='Subject:a'}) desc",
+    "exists(query({!v='Subject:a'})) desc",
+    # local parameters
+    "{!func}path_depth desc",
+    "{!func}sum(1,2) desc",
+    "{!v=score} desc",
+    "$score desc",
+    # the field names that a condition does not accept either
+    "_val_ desc",
+    '_val_:"sum(1,2)" desc',
+    "_query_ desc",
+    "allowedRolesAndUsers asc",
+    "allowedRolesAndUsers desc,sortable_title asc",
+    "AND asc",
+    "OR desc",
+    "NOT asc",
+    "sortable_title:x asc",
+    'sortable_title" asc',
+    '"sortable_title" asc',
+    "'sortable_title' asc",
+    "[sortable_title asc]",
+    ".field asc",
+    "-field asc",
+    "*",
+    "* asc",
+    # encoded twice
+    "sortable_title%20asc",
+    "sortable_title+asc",
+]
+
+SORT_NOT_A_STRING = [5, None, True, ["sortable_title asc"], {"sortable_title": "asc"}]
+
+# Accepted by the service, rejected by Solr: no such field in the
+# schema, a field that cannot be sorted on, and `score` in another
+# spelling (a field name like any other, which the schema does not
+# have).
+SORT_REJECTED_BY_SOLR = [
+    "nosuchfield asc",
+    "my.field-x asc",
+    "null asc",
+    "undefined asc",
+    "relevance asc",
+    "SearchableText asc",
+    "Score desc",
+    "SCORE desc",
+]
+
+# For the service: sorts with a known order of the three documents that
+# a search for "public" finds, and forms that give the same order
+SORT_ORDERS = [
+    (
+        "sortable_title asc",
+        ["public-folder", "public-link", "public-page"],
+        [
+            "sortable_title ASC",
+            "sortable_title bottom",
+            " sortable_title\tasc\n",
+            "sortable_title asc,",
+            "sortable_title asc,effective desc",
+            "sortable_title asc , effective  DESC ,",
+        ],
+    ),
+    (
+        "sortable_title desc",
+        ["public-page", "public-link", "public-folder"],
+        [
+            "sortable_title DESC",
+            "sortable_title DeSc",
+            "sortable_title top",
+            "sortable_title TOP",
+            "  sortable_title   desc  ",
+            "sortable_title desc, score desc",
+        ],
+    ),
+    (
+        "path_string asc",
+        ["public-folder", "public-link", "public-page"],
+        ["path_string Asc", "path_string bottom,sortable_title desc"],
+    ),
+    (
+        "score desc,sortable_title desc",
+        None,
+        ["score top, sortable_title DESC", "score DESC ,sortable_title top,"],
+    ),
+    ("score asc,sortable_title asc", None, ["score bottom,sortable_title ASC"]),
+    ("effective desc,sortable_title asc", None, ["effective top , sortable_title asc"]),
+]
+
+
+class TestSort:
+    """The sort parameter: what is accepted, and what is sent to Solr."""
+
+    @pytest.mark.parametrize("value,expected", SORT_ACCEPTED)
+    def test_accepted(self, value, expected):
+        assert validate_sort(value) == expected
+
+    @pytest.mark.parametrize("value", [row[1] for row in SORT_ACCEPTED])
+    def test_what_is_sent_is_accepted_as_it_is(self, value):
+        assert validate_sort(value) == value
+
+    @pytest.mark.parametrize("value", SORT_REFUSED + SORT_NOT_A_STRING)
+    def test_refused(self, value):
+        with pytest.raises(BadRequest) as excinfo:
+            validate_sort(value)
+        # one message, without the value
+        assert str(excinfo.value) == (
+            "Invalid 'sort': needs a comma separated list of '<field> asc' or "
+            "'<field> desc', where <field> is a field name or 'score'"
+        )
+
+    @pytest.mark.parametrize(
+        "value", [value for value in SORT_REFUSED if value.strip() not in ("", ",")]
+    )
+    def test_one_refused_clause_refuses_all(self, value):
+        for combined in (f"sortable_title asc,{value}", f"{value},sortable_title asc"):
+            with pytest.raises(BadRequest):
+                validate_sort(combined)
+
+    @pytest.mark.parametrize(
+        "name",
+        # a space around the name is only whitespace in a sort clause
+        [name for name in FIELD_NAMES_REFUSED if name == name.strip()],
+    )
+    def test_field_names_refused_as_in_a_condition(self, name):
+        with pytest.raises(BadRequest):
+            validate_sort(f"{name} asc")
+
+    @pytest.mark.parametrize("name", FIELD_NAMES_ACCEPTED)
+    def test_field_names_accepted_as_in_a_condition(self, name):
+        assert validate_sort(f"{name} desc") == f"{name} desc"
+
+    @pytest.mark.parametrize("value", SORT_REJECTED_BY_SOLR)
+    def test_left_to_solr(self, value):
+        assert validate_sort(value) == value
+
+
+@pytest.fixture
+def sorts_sent_to_solr():
+    """Record the queries that are sent to Solr."""
+    sent = []
+    search = SolrConnection.search
+
+    def recording(self, **params):
+        sent.append(params)
+        return search(self, **params)
+
+    with mock.patch.object(SolrConnection, "search", recording):
+        yield sent
+
+
+class TestSortService:
+    """The sort parameter of the @solr service."""
+
+    @staticmethod
+    def order(response) -> list[str]:
+        assert response.status_code == 200, response.text
+        docs = response.json()["response"]["docs"]
+        return [doc["path_string"].rsplit("/", 1)[-1] for doc in docs]
+
+    def test_no_sort_is_the_order_of_the_score(self, get_response, sorts_sent_to_solr):
+        expected = self.order(get_response("/@solr", {"q": "public"}))
+        assert len(expected) == 3
+        assert "sort" not in sorts_sent_to_solr[0]
+        assert self.order(get_response("/@solr", {"q": "public", "sort": ""})) == (
+            expected
+        )
+        assert sorts_sent_to_solr[1]["sort"] == ""
+        assert (
+            self.order(get_response("/@solr", {"q": "public", "sort": "score desc"}))
+            == expected
+        )
+
+    @pytest.mark.parametrize("sort,expected,same", SORT_ORDERS)
+    def test_order(self, get_response, sorts_sent_to_solr, sort, expected, same):
+        order = self.order(get_response("/@solr", {"q": "public", "sort": sort}))
+        assert sorted(order) == ["public-folder", "public-link", "public-page"]
+        if expected is not None:
+            assert order == expected
+        assert sorts_sent_to_solr[-1]["sort"] == sort
+        for other in same:
+            response = get_response("/@solr", {"q": "public", "sort": other})
+            assert self.order(response) == order, other
+
+    @pytest.mark.parametrize("value,expected", SORT_ACCEPTED)
+    def test_accepted_is_sent_in_one_form(
+        self, get_response, sorts_sent_to_solr, value, expected
+    ):
+        response = get_response("/@solr", {"q": "", "sort": value})
+        # a field of the schema, or Solr rejects the query
+        assert response.status_code in (200, 400)
+        assert [params["sort"] for params in sorts_sent_to_solr] == [expected]
+
+    @pytest.mark.parametrize("value", SORT_REFUSED)
+    def test_refused_without_a_request_to_solr(
+        self, get_response, sorts_sent_to_solr, value
+    ):
+        response = get_response("/@solr", {"q": "", "sort": value})
+        assert response.status_code == 400
+        data = response.json()
+        assert data["type"] == "BadRequest"
+        assert data["message"].startswith("Invalid 'sort'")
+        assert sorts_sent_to_solr == []
+
+    @pytest.mark.parametrize("value", SORT_REJECTED_BY_SOLR)
+    def test_rejected_by_solr(self, get_response, sorts_sent_to_solr, value):
+        response = get_response("/@solr", {"q": "", "sort": value})
+        assert response.status_code == 400
+        assert response.json()["message"].startswith("Solr rejected the query")
+        assert len(sorts_sent_to_solr) == 1
+
+    def test_repeated_parameter(self, get_response, sorts_sent_to_solr):
+        """Solr reads the first one only: so does the service."""
+        params = {"q": "public", "sort:list": ["sortable_title desc", "x"]}
+        assert self.order(get_response("/@solr", params)) == [
+            "public-page",
+            "public-link",
+            "public-folder",
+        ]
+        assert sorts_sent_to_solr[0]["sort"] == "sortable_title desc"
+        params = {"q": "", "sort:list": ["sum(1,2) desc", "sortable_title asc"]}
+        assert get_response("/@solr", params).status_code == 400
+        assert len(sorts_sent_to_solr) == 1
+
+    @pytest.mark.parametrize(
+        "path,params",
+        [
+            ("/@solr-suggest", {"query": "public"}),
+            ("/@rag-search", {"q": "How much vacation do I get?"}),
+        ],
+    )
+    @pytest.mark.parametrize("value", ["sum(1,2) desc", "sortable_title desc"])
+    def test_other_services_have_no_sort(self, get_response, path, params, value):
+        """The parameter is not read: the answer is the same with it."""
+        expected = get_response(path, params)
+        response = get_response(path, {**params, "sort": value})
+        assert response.status_code == expected.status_code == 200
+        assert response.json() == expected.json()

@@ -45,6 +45,22 @@ _NUMBER = r"-?\d+(\.\d+)?"
 re_range_bound = re.compile(rf"\*|(NOW|{_DATE}){_MATH}|{_NUMBER}")
 
 
+# The directions of a sort clause, as Solr reads them (in any letter
+# case; "top" and "bottom" are its older names for them), and the form
+# in which they are passed on.
+SORT_DIRECTIONS = {"asc": "asc", "bottom": "asc", "desc": "desc", "top": "desc"}
+
+# What Solr reads as whitespace in the sort parameter (the whitespace
+# of Java, which leaves out the no-break spaces and the next line
+# character).
+re_sort_whitespace = re.compile(r"[^\S\x85\xa0\u2007\u202f]+")
+
+SORT_MESSAGE = (
+    "Invalid 'sort': needs a comma separated list of '<field> asc' or "
+    "'<field> desc', where <field> is a field name or 'score'"
+)
+
+
 def validate_field_name(field_name, param: str) -> str:
     """Return the field name, or raise BadRequest if it is not one."""
     if not isinstance(field_name, str) or not re_field_name.fullmatch(field_name):
@@ -73,6 +89,44 @@ def validate_range_bound(value, param: str) -> str:
             "a date math expression, a number or *"
         )
     return value
+
+
+def validate_sort(value) -> str:
+    """Return the sort parameter for Solr, or raise BadRequest.
+
+    Solr also reads a function as a sort clause, and a function can
+    hold a query of its own: the order of the results could then
+    depend on documents that the user may not see, and a function can
+    be expensive. So a clause is a field name, or `score`, and a
+    direction, and nothing else. The field name follows the rules of
+    the field name of a condition.
+
+    Every other form that Solr reads is accepted: the directions in
+    any letter case and by their older names, any whitespace between
+    the parts, a comma at the very end. The value is passed on in one
+    form (`<field> <direction>,<field> <direction>`), which gives the
+    same order.
+
+    An empty value is no sort, as an absent one.
+    """
+    if value == "":
+        return value
+    if not isinstance(value, str):
+        raise BadRequest(SORT_MESSAGE)
+    clauses = []
+    for clause in value.removesuffix(",").split(","):
+        parts = [part for part in re_sort_whitespace.split(clause) if part]
+        if len(parts) != 2:
+            raise BadRequest(SORT_MESSAGE)
+        field_name, direction = parts
+        try:
+            validate_field_name(field_name, "sort")
+        except BadRequest:
+            raise BadRequest(SORT_MESSAGE) from None
+        if direction.lower() not in SORT_DIRECTIONS:
+            raise BadRequest(SORT_MESSAGE)
+        clauses.append(f"{field_name} {SORT_DIRECTIONS[direction.lower()]}")
+    return ",".join(clauses)
 
 
 def quoted(value: str) -> str:

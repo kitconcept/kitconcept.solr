@@ -279,7 +279,7 @@ The `@solr` service provides full-text search capabilities via Solr.
 | `q` | string | Search query. If empty or omitted, returns all results. |
 | `start` | integer | Offset for pagination (0-based). |
 | `rows` | integer | Number of results to return. |
-| `sort` | string | Solr sort parameter (e.g., `Title asc`). |
+| `sort` | string | Sort order: a comma separated list of `<field> asc` or `<field> desc` (e.g., `sortable_title asc` or `effective desc,sortable_title asc`), where the field is a field of the Solr schema or `score`. The field names follow the same rules as in `extra_conditions`. Functions and any other form are rejected with a `400 Bad Request`. Without it, or with an empty value, the results are sorted by relevance. |
 | `group_select` | integer | Index of the search tab/filter group to use (0-based). Defaults to 0 if filters are configured. |
 | `portal_type` | string or string[] | Filter by content type(s), matched on the `Type` field, which holds the type title (`Page`, `News Item`, `File`), not the portal type id (`portal_type=Document` finds nothing): an exact, case-sensitive match. One value (`portal_type=Page`), or several that are ORed (`portal_type:list=Page&portal_type:list=File`). |
 | `subject` | string or string[] | Filter by keyword(s), matched on the `Subject` field: an exact, case-sensitive match. One value (`subject=a`), or several that are ORed (`subject:list=a&subject:list=b`). |
