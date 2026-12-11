@@ -1,0 +1,1 @@
+A `lang` that is a reserved word of the query syntax (`AND`, `OR`, `NOT`) finds nothing instead of making Solr reject the query: the language is quoted in `@solr` and `@solr-suggest`. @reebalazs
