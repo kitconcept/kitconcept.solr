@@ -308,6 +308,85 @@ curl "http://localhost:8080/Plone/@solr-suggest?query=chomsky"
 
 Currently not used from the frontend, we keep it for future implementation of the "Results breadcrumbs" feature and eventually will be removed in favor of extended redux in Volto core and plone.restapi.
 
+### Upgrading: stricter request parameters
+
+The search services check their request parameters more strictly than before, and some answers changed. This section is for a developer who updates the package and wants to know whether a frontend still works. The `@kitconcept/volto-solr` package of the same release only sends forms that are accepted. A custom client should be checked against the points below.
+
+A request that is refused gets a `400 Bad Request`.
+
+#### Conditions (`extra_conditions`, `facet_conditions`)
+
+- **Field names** must be plain names: letters, digits and underscores, and, after the first character, dots and hyphens. Not accepted as a field name: `_query_`, `_val_`, `allowedRolesAndUsers`, `AND`, `OR`, `NOT`. Before, any text was passed on as the field name.
+- **A bound of a range** is a date in the form `YYYY-MM-DDThh:mm:ssZ` (fractions of a second allowed), `NOW`, each with optional date math, a number, or `*`. Before, any text was passed on as a bound.
+- **A term of a `string` condition** is one exact value: `{"in": ["News Item"]}` finds the value `News Item`. Before, the term was query syntax: a term with a space was read as several words, only the first of them searched in the field, and `*` was a wildcard.
+- Refused now, although it was tolerated before:
+  - a bound with a space before or after it, a bound in quotes, a number with a plus sign, a date without leading zeros (`2021-1-1T0:0:0Z`), a word as a bound;
+  - a field name with a space before or after it;
+  - `extra_conditions` that is an empty object (`{}`): no conditions is an empty list (`[]`), or no parameter;
+  - the text of the filter box of a facet (`p`) that is `null` or a number: it is a string, or it is left out.
+- Values that do not have the form of the parameter (a row that is not `[fieldname, kind, condition]`, a `string` condition without `in`, terms that are no strings, `facet_conditions` that is no object) gave a `500` in many cases. They give a `400` now.
+
+What to do: send complete values as the terms of a `string` condition, without escaping or quoting them, and otherwise the forms that are described in [Extra Conditions Format](#extra-conditions-format). The complete list of what is accepted and what is refused is the test module `backend/tests/services/condition_validation/test_input_specification.py`.
+
+#### `sort`
+
+Before, the value was passed on to Solr as it was. Now it is a comma separated list of `<field> asc` or `<field> desc`, where the field is a field of the schema or `score`, and the field names follow the rules of the conditions. A function as the sort (`sum(...) desc`), local parameters (`{!func}...`) and the field `allowedRolesAndUsers` are refused.
+
+What to do: nothing, if the client sorts on fields. The letter case of the direction, the whitespace and a repeated `sort` parameter are read as before.
+
+#### `lang`
+
+The language is one value now, matched exactly on the `Language` field. Before, a value with several words (`en de`) matched each of the words, and some values (`AND`, `en AND`) gave an error. Now such a value is a language that no document has: nothing is found.
+
+What to do: send one language code for each request.
+
+#### `path_prefix`
+
+- A path that does not exist gave an error on `@solr` (with the multilingual option, which is the default). Now nothing is found, and it is no error. The same holds for a path that is not content of the site (a view, a method), and for a path that leads out of the site.
+- A folder that the user may not see is treated like a path that does not exist: the path is searched as it is given, and the translations of the folder are not searched. The documents below it that the user may see are still found.
+- A path of any length is accepted. Before, a path of about a thousand characters gave a `500` on `@solr`.
+
+What to do: nothing, unless the client relied on the error for a wrong path.
+
+#### Error answers
+
+A request that Solr rejects (a field that is not in the schema, a date range on a field that holds no dates) is answered with a `400` and a fixed message. Before, the services answered with a `500`.
+
+What to do: handle a `400` of the services as an error of the request.
+
+#### Time limit
+
+The Solr queries of the services are limited to 30 seconds. Before, there was no limit. When the limit is hit, `@solr` answers with a `503`, and `@solr-suggest` with no suggestions and an `error` message. See [Time Limit of the Solr Queries](#time-limit-of-the-solr-queries) for the answers and for how a site sets another limit.
+
+What to do: handle a `503` of `@solr` as "try again, or search for less".
+
+#### Spellcheck (`spellcheck`, `collate`)
+
+Solr builds its spellcheck dictionary from the titles of all documents, also of those that the user may not see. So the service checks what Solr suggests: the suggestions, the corrections of `collate` and the frequencies only reflect what the user can find.
+
+- A search with spellcheck costs one more request to Solr when it has a misspelled word.
+- There can be fewer suggestions than before, and no "did you mean" correction, where the candidates of Solr are words that the user cannot find.
+- The frequency of a word (`freq`, `origFreq`) is the number of documents that the user finds with a search for it.
+
+Two limits of the check:
+
+- A word that the user cannot find gets no suggestions when it is typed exactly, while a similar misspelling may get suggestions of other words.
+- Solr chooses up to four candidates for a word before the check, so fewer than four suggestions may come back although more words would fit.
+
+What to do: nothing. A client that shows the suggestions has to cope with an empty list, as before.
+
+#### Registry
+
+There is a new registry record, `kitconcept.solr.time_allowed`, with which a site sets another time limit. The profile has no upgrade step for it: an existing site works without the record, with the default limit, and creates it only if it wants another limit (see [Time Limit of the Solr Queries](#time-limit-of-the-solr-queries)).
+
+What to do: nothing.
+
+#### Solr configuration
+
+The `solrconfig.xml` that is shipped with the package has `enableRemoteStreaming="false"` now; it was `"true"`. This has no effect in practice: Solr 9 ignores the attribute (it logs "Ignored deprecated enableRemoteStreaming in config") and refuses requests with `stream.file` or `stream.url` unless it is started with the system property `solr.enableRemoteStreaming`, with either value of the attribute. Indexing through the package is not affected: with `use_tika`, which the package switches on, files are uploaded to Solr and not streamed.
+
+What to do: nothing.
+
 ---
 
 ## Configuration
