@@ -17,12 +17,17 @@ from plone.app.multilingual.interfaces import ITranslationManager
 from plone.base.utils import base_hasattr
 from plone.dexterity.content import DexterityContent
 from plone.restapi.services import Service
+from ZODB.POSException import ConflictError
 from zExceptions import BadRequest
+from zExceptions import Forbidden
+from zExceptions import NotFound
+from zExceptions import Unauthorized
 from zope.component import queryUtility
 from zope.interface import alsoProvides
 from zope.publisher.http import HTTPRequest
 
 import json
+import logging
 import plone.protect.interfaces
 import re
 
@@ -45,6 +50,32 @@ def security_filter():
         for r in roles
     ]
     return f"allowedRolesAndUsers:({' OR '.join(roles)})"
+
+
+logger = logging.getLogger("kitconcept.solr")
+
+# What the lookup of a path raises when the path is wrong or when the
+# user may not see what is there. Such a path is nothing to report: it
+# is a typo, an old link, or content that is not public.
+#
+# - Unauthorized: content that the user may not view, and whatever is
+#   below it; a method or a tool that needs a permission
+# - Forbidden: not raised by the traversal of the content types of
+#   Plone, but the other answer of Zope to "not allowed"
+# - NotFound: a name that starts with an underscore, a name below a
+#   method
+# - KeyError: a path that does not exist, a name below a view
+# - IndexError: an empty name in the path ("folder//page")
+# - AttributeError: a view or a namespace that does not exist
+#   ("@@nosuchview", "++nosuch++x")
+WRONG_PATH_ERRORS = (
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    KeyError,
+    IndexError,
+    AttributeError,
+)
 
 
 re_relative_path = re.compile("^/+")
@@ -81,6 +112,40 @@ class SolrSearch(Service):
             path_prefix_segments = context_path_segments[len(portal_path) :]
             path_prefix = "/".join(path_prefix_segments)
         return path_prefix
+
+    def _traverse(self, relative_path: str):
+        """The content of the site at the path, or None.
+
+        None if there is nothing at the path, if the user may not see
+        what is there, if it is not content (a view, a method...) or
+        if it is not in the site: the caller cannot tell these cases
+        apart.
+        """
+        try:
+            obj = self.context.restrictedTraverse(relative_path)
+        except ConflictError:
+            raise
+        except WRONG_PATH_ERRORS:
+            return None
+        except Exception:
+            # A general catch, because the answer must not depend on
+            # the path in any way: the search answers the same for a
+            # path that does not exist and for one that the user may
+            # not see. An error that escaped here would make the one
+            # path that raises it distinguishable from all the others.
+            # Nothing is expected to get here: it is logged, so it
+            # can be found and fixed.
+            logger.exception(
+                "Unexpected error in the lookup of the path prefix [%r]",
+                relative_path,
+            )
+            return None
+        if not base_hasattr(obj, "getPhysicalPath"):
+            return None
+        portal_path = api.portal.get().getPhysicalPath()
+        if tuple(obj.getPhysicalPath()[: len(portal_path)]) != tuple(portal_path):
+            return None
+        return obj
 
     def _group_select(self, solr_config: SolrConfig) -> int | None:
         group_select = self.request.form.get("group_select")
@@ -316,36 +381,49 @@ class SolrSearch(Service):
                 # All the translation folders have to be queried, if the
                 # multilingual option is selected. (By default.)
                 relative_path = re_relative_path.sub("", path_prefix)
-                folder = self.context.unrestrictedTraverse(relative_path)
-                if ITranslatable.providedBy(folder):
-                    translations = (
-                        ITranslationManager(folder).get_translations().values()
-                    )
+                folder = self._traverse(relative_path)
+                if folder is None:
+                    # Nothing there that the user may see: the given
+                    # path is searched as it is, like without the
+                    # multilingual option. A path that does not exist
+                    # and one that the user may not see thus give the
+                    # same answer: no error, and the documents below
+                    # the path that the user may see, if any.
+                    path_list = [
+                        "/".join(filter(None, [portal_path, relative_path.rstrip("/")]))
+                    ]
                 else:
-                    # Untranslated
-                    translations = [folder]
-                path_list = ("/".join(o.getPhysicalPath()) for o in translations)
+                    if ITranslatable.providedBy(folder):
+                        translations = (
+                            ITranslationManager(folder).get_translations().values()
+                        )
+                    else:
+                        # Untranslated
+                        translations = [folder]
+                    path_list = ("/".join(o.getPhysicalPath()) for o in translations)
             else:
                 # Not multilingual. Search stricly in the given path.
                 if is_excluding:
                     path_prefix = path_prefix[:-1]
                 path_list = [portal_path + path_prefix]
+            # The path is filtered by a term, not by a prefix query:
+            # path_parents holds the path of a document and the paths
+            # of all its parents, as complete values. So `/something`
+            # does not match `/something-else`, and the length of the
+            # path does not matter (Solr answers a prefix query of a
+            # thousand characters with a 500, a stack overflow in
+            # Lucene). The path is quoted, so it stays one value.
             if is_excluding:
                 # Expressions with a trailing / will exclude the
-                # parent folder and include everything else.
-                path_expr = [f"path_string:{escape(path + '/')}*" for path in path_list]
-            else:
-                # Expression that include a folder must be split up to
-                # two conditions, to avoid `/something` to match
-                # '/something-else'.
+                # parent folder and include everything else. Each
+                # clause is complete in itself, so that the clauses of
+                # several paths can be ORed.
                 path_expr = [
-                    expr
+                    f"(+path_parents:{quoted(path)} -path_string:{quoted(path)})"
                     for path in path_list
-                    for expr in (
-                        f"path_string:{escape(path)}",
-                        f"path_string:{escape(path + '/')}*",
-                    )
                 ]
+            else:
+                path_expr = [f"path_parents:{quoted(path)}" for path in path_list]
             if len(path_expr) > 0:
                 d["fq"] = d["fq"] + ["(" + " OR ".join(path_expr) + ")"]
         # Not tagged, so the tab and facet counts follow these filters.
