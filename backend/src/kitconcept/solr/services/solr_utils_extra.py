@@ -1,5 +1,7 @@
 from kitconcept.solr.services.solr_utils import escape
 from kitconcept.solr.services.solr_utils import replace_reserved
+from kitconcept.solr.services.solr_validation import validate_field_name
+from kitconcept.solr.services.solr_validation import validate_range_bound
 from zExceptions import BadRequest
 
 import base64
@@ -12,8 +14,16 @@ logger = logging.getLogger("kitconcept.solr")
 logger.setLevel(logging.DEBUG)
 
 
+PARAM = "extra_conditions"
+
+
 def escape_fieldname(fieldname):
-    return replace_reserved(fieldname)
+    # A field name cannot be quoted or escaped: it is checked instead.
+    return validate_field_name(fieldname, PARAM)
+
+
+def range_bound(value):
+    return validate_range_bound(value, PARAM)
 
 
 def escape_value(value):
@@ -47,6 +57,11 @@ class SolrExtraConditions:
 
     def query_list(self):
         results = []
+        if not isinstance(self.config, list):
+            raise BadRequest(
+                f"Invalid extra conditions [{self.config!r}], needs a list of "
+                "[fieldname, kind, condition] rows"
+            )
         for row in self.config:
             try:
                 [fieldname, kind, condition] = row
@@ -55,6 +70,13 @@ class SolrExtraConditions:
                     f"Invalid extra condition row [{row}], needs: [fieldname, kind, condition]"  # noqa: E501
                 ) from err
             fieldname = escape_fieldname(fieldname)
+            if kind not in ("date-range", "string"):
+                raise BadRequest(f"Wrong condition type [{kind!r}]")
+            if not isinstance(condition, dict):
+                raise BadRequest(
+                    f"Invalid options for condition '{kind}', needs an object "
+                    f"[{condition!r}]"
+                )
             if kind == "date-range":
                 keys = set(condition.keys())
                 if (
@@ -67,18 +89,18 @@ class SolrExtraConditions:
                     )
                 result = f"{fieldname}:"
                 if "ge" in condition:
-                    value = replace_reserved(condition["ge"])
+                    value = range_bound(condition["ge"])
                     result += f"[{value} TO "
                 elif "gr" in condition:
-                    value = replace_reserved(condition["gr"])
+                    value = range_bound(condition["gr"])
                     result += f"{{{value} TO "
                 else:
                     result += "[* TO "
                 if "le" in condition:
-                    value = replace_reserved(condition["le"])
+                    value = range_bound(condition["le"])
                     result += f"{value}]"
                 elif "ls" in condition:
-                    value = replace_reserved(condition["ls"])
+                    value = range_bound(condition["ls"])
                     result += f"{value}}}"
                 else:
                     result += "*]"
@@ -89,11 +111,18 @@ class SolrExtraConditions:
                         "invalid keys in options for condition 'string', "
                         f"supported: 'in' [{keys}]"
                     )
-                if "in" in condition:
+                if "in" not in condition:
+                    raise BadRequest("missing 'in' in options for condition 'string'")
+                else:
                     if type(condition["in"]) is not list:
                         raise BadRequest(
                             "invalid type for condition 'string' "
                             f"[{type(condition['in'])}]"
+                        )
+                    if not all(isinstance(term, str) for term in condition["in"]):
+                        raise BadRequest(
+                            "invalid term for condition 'string', needs strings "
+                            f"[{condition['in']!r}]"
                         )
                     if len(condition["in"]) == 0:
                         # Empty list, ignore
@@ -112,7 +141,5 @@ class SolrExtraConditions:
                         ])
                         + ")"
                     )
-            else:
-                raise BadRequest(f"Wrong condition type [{kind}]")
             results.append(result)
         return results

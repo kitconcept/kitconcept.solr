@@ -286,7 +286,7 @@ The `@solr` service provides full-text search capabilities via Solr.
 | `path_prefix` | string | Restrict search to a specific path. Use trailing `/` to exclude the folder itself. |
 | `lang` | string | Filter by language code. Mutually exclusive with `is_multilingual`. |
 | `is_multilingual` | boolean | Search across all language folders (default: `true` unless `lang` is specified). |
-| `facet_conditions` | string | Base64-encoded JSON for facet filtering. |
+| `facet_conditions` | string | Base64-encoded JSON for facet filtering, an object keyed by field name. The field names follow the same rules as in `extra_conditions`, and so does a value that does not follow the format. |
 | `extra_conditions` | string | Base64-encoded JSON for date-range and string filters. |
 | `spellcheck` | boolean | Enable spellcheck suggestions (`true`/`false`). Default: `false`. |
 | `collate` | boolean | Enable "did you mean" corrections when no results found (`true`/`false`). Requires `spellcheck=true`. |
@@ -364,6 +364,15 @@ Date range operators:
 - `le`: Less than or equal (inclusive)
 - `gr`: Greater than (exclusive)
 - `ls`: Less than (exclusive)
+
+The field name can be any field of the Solr schema. It may contain letters, digits and underscores, and, after the first character, dots and hyphens. A bound of a date range is a date (`2021-01-01T00:00:00Z`) or `NOW`, each with optional date math (`NOW/DAY-7DAYS`), a number, or `*`. The terms of a string filter are strings.
+
+Not accepted as the field name of a condition, neither here nor in `facet_conditions`: the permission field `allowedRolesAndUsers`, the names `_query_` and `_val_` that the Solr query parser reads as queries, and `AND`, `OR`, `NOT`.
+
+What happens with a value that does not follow this format:
+
+- A value that is not base64-encoded JSON is ignored: the search runs without conditions (a warning is logged).
+- Decoded conditions that do not follow the format above are rejected with a `400 Bad Request`.
 
 ---
 
