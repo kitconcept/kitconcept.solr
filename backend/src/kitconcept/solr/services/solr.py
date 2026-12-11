@@ -2,6 +2,11 @@ from AccessControl.SecurityManagement import getSecurityManager
 from collective.solr.interfaces import ISolrConnectionManager
 from itertools import zip_longest
 from kitconcept.solr.services.solr_highlighting_utils import SolrHighlightingUtils
+from kitconcept.solr.services.solr_spellcheck import collation_params
+from kitconcept.solr.services.solr_spellcheck import emptied_spellcheck
+from kitconcept.solr.services.solr_spellcheck import filtered_spellcheck
+from kitconcept.solr.services.solr_spellcheck import MAX_VERIFIED_WORDS
+from kitconcept.solr.services.solr_spellcheck import words_to_verify
 from kitconcept.solr.services.solr_utils import escape
 from kitconcept.solr.services.solr_utils import FacetConditions
 from kitconcept.solr.services.solr_utils import get_facet_fields_result
@@ -80,6 +85,24 @@ WRONG_PATH_ERRORS = (
     IndexError,
     AttributeError,
 )
+
+
+def text_query(query: str) -> str:
+    """The Solr query for a search text.
+
+    Both escaping and lowercasing reserved words is essential against
+    injection attacks. We only lowercase AND, OR, NOT, but keep e.g.
+    and or And. Also only lowercase a full word, and keep OReo intact.
+
+    An empty search text searches all terms.
+    """
+    term = f"({escape(replace_reserved(query))})" if query else "*"
+    return (
+        f"+(Title:{term}^5 OR Description:{term}^2 OR id:{term}^0.75 "
+        f"OR text_prefix:{term}^0.75 OR text_suffix:{term}^0.75 "
+        f"OR default:{term} OR body_text:{term} OR SearchableText:{term} "
+        f"OR Subject:{term} OR searchwords:({term})^1000) -showinsearch:False"
+    )
 
 
 re_relative_path = re.compile("^/+")
@@ -204,15 +227,6 @@ class SolrSearch(Service):
         collate: bool,
     ) -> dict:
         """Create a base query for the Solr search."""
-        # Note that both escaping and lowercasing reserved words is essential
-        # against injection attacks.
-        # We only lowercase AND, OR, NOT, but keep e.g. and or And
-        # Also only lowercase a full word, and keep OReo intact.
-        #
-        # In addition. support empty search to search all terms, in case this
-        # is configured.
-        term = f"({escape(replace_reserved(query))})" if query else "*"
-
         # Search
         #  q: query parameter
         # fq: the "filter query" parameter allows to restrict the search by filtering
@@ -241,12 +255,7 @@ class SolrSearch(Service):
         # - Text Substring * 0,5
         # - searchwords * 1000
         d = {
-            "q": (
-                f"+(Title:{term}^5 OR Description:{term}^2 OR id:{term}^0.75 "
-                f"OR text_prefix:{term}^0.75 OR text_suffix:{term}^0.75 "
-                f"OR default:{term} OR body_text:{term} OR SearchableText:{term} "
-                f"OR Subject:{term} OR searchwords:({term})^1000) -showinsearch:False"
-            ),
+            "q": text_query(query),
             "wt": "json",
             "hl": "true" if highlighting_utils.enabled else "false",
             "hl.fl": highlighting_utils.fields,
@@ -261,6 +270,8 @@ class SolrSearch(Service):
             "spellcheck": "on" if spellcheck else "off",
             "spellcheck.collate": "true" if collate else "false",
         }
+        if spellcheck and collate:
+            d.update(collation_params())
         if start is not None:
             d["start"] = start
         if rows is not None:
@@ -290,6 +301,52 @@ class SolrSearch(Service):
         result = json.loads(raw_result)
         check_time_limit(result.get("responseHeader"))
         return result
+
+    def spellcheck_counts(self, words: list[str], query: dict) -> dict:
+        """How many documents the user finds for each of the words.
+
+        One request for all of them: a facet query for each word, the
+        query that the service sends for a search text, counted over
+        what the filters of the search leave. The permission filter is
+        one of them, so these are the documents of the user.
+        """
+        keys = {f"w{index}": word for index, word in enumerate(words)}
+        result = self.search_solr(
+            query={
+                "q": "*:*",
+                "fq": query["fq"],
+                "rows": 0,
+                "wt": "json",
+                "facet": "true",
+                "facet.query": [
+                    f"{{!key={key}}}{text_query(word)}" for key, word in keys.items()
+                ],
+            }
+        )
+        counted = result["facet_counts"]["facet_queries"]
+        return {word: int(counted[key]) for key, word in keys.items()}
+
+    def verify_spellcheck(self, result: dict, query: dict) -> None:
+        """Leave in the spellcheck part only what the user can find.
+
+        If the words cannot be verified, nothing of them is passed on:
+        the search result is returned without suggestions.
+        """
+        spellcheck = result.get("spellcheck")
+        if not isinstance(spellcheck, dict):
+            return
+        try:
+            words = words_to_verify(spellcheck)[:MAX_VERIFIED_WORDS]
+            counts = self.spellcheck_counts(words, query) if words else {}
+            result["spellcheck"] = filtered_spellcheck(spellcheck, counts)
+        except ConflictError:
+            raise
+        except Exception:
+            logger.warning(
+                "The spellcheck suggestions could not be verified and are left out",
+                exc_info=True,
+            )
+            result["spellcheck"] = emptied_spellcheck(spellcheck)
 
     def enhance_result(
         self,
@@ -462,6 +519,7 @@ class SolrSearch(Service):
 
         # Run search
         result = self.search_solr(query=d)
+        self.verify_spellcheck(result, d)
 
         # Replace result with "Did you mean" response, if there are no results
         # and it's requested by the collate parameter
@@ -475,6 +533,7 @@ class SolrSearch(Service):
             collation = result["spellcheck"]["collations"][1]
             d["q"] = collation["collationQuery"]
             result = self.search_solr(query=d)
+            self.verify_spellcheck(result, d)
             result["collation_misspellings"] = collation["misspellingsAndCorrections"]
 
         # Enhance the result

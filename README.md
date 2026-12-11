@@ -174,8 +174,8 @@ The `@solr` service provides full-text search capabilities via Solr.
 | `is_multilingual` | boolean | Search across all language folders (default: `true` unless `lang` is specified). |
 | `facet_conditions` | string | Base64-encoded JSON for facet filtering, an object keyed by field name. The field names follow the same rules as in `extra_conditions`, and so does a value that does not follow the format. |
 | `extra_conditions` | string | Base64-encoded JSON for date-range and string filters. |
-| `spellcheck` | boolean | Enable spellcheck suggestions (`true`/`false`). Default: `false`. |
-| `collate` | boolean | Enable "did you mean" corrections when no results found (`true`/`false`). Requires `spellcheck=true`. |
+| `spellcheck` | boolean | Enable spellcheck suggestions (`true`/`false`). Default: `false`. The suggestions only contain words that lead to results for the user, and their frequencies are the numbers of documents that the user finds. Verifying this costs one more request to Solr when a search with spellcheck has a misspelled word. |
+| `collate` | boolean | Enable "did you mean" corrections when no results found (`true`/`false`). Requires `spellcheck=true`. A correction is only used if each of its words leads to results for the user. |
 | `keep_full_solr_response` | boolean | Include full Solr response data including `facet_counts` and `highlighting` (default: `false`). |
 
 #### Example Request
