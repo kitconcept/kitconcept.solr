@@ -406,6 +406,25 @@ Create a file `profiles/default/registry/kitconcept.solr.interfaces.IKitconceptS
 </registry>
 ```
 
+### Time Limit of the Solr Queries
+
+The search services (`@solr`, `@solr-suggest`) send a time limit with their Solr queries (`timeAllowed`), so that Solr gives up a query that is too expensive. The limit is 30 seconds (`30000` milliseconds).
+
+When Solr gives up a query at the time limit, the services do not return the partial result: `@solr` answers with a `503` and an `error` object of the type `SearchTimeLimitExceeded`, `@solr-suggest` with no suggestions and an `error` message.
+
+A site can set another limit in the `kitconcept.solr.time_allowed` registry record, in the same file as above:
+
+```xml
+  <records interface="kitconcept.solr.interfaces.IKitconceptSolrSettings"
+           prefix="kitconcept.solr">
+    <value key="time_allowed">60000</value>
+  </records>
+```
+
+The value is a whole number of milliseconds, `1` or more. The limit cannot be switched off: `0`, a negative number or a value that is not a whole number is not accepted, and the import of the profile fails. Without a value, the default of 30 seconds applies. There is no control panel for this setting.
+
+A site that was installed with an earlier version does not have the record, and the default applies. It needs no upgrade step: importing the `<records>` element above creates the record.
+
 ---
 
 ## Solr Stack Setup

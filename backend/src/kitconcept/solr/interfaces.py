@@ -2,6 +2,7 @@
 
 from kitconcept.solr import _
 from plone.schema import JSONField
+from zope import schema
 from zope.interface import Interface
 from zope.publisher.interfaces.browser import IDefaultBrowserLayer
 
@@ -87,4 +88,20 @@ class IKitconceptSolrSettings(Interface):
         schema=CONFIG_SCHEMA,
         default=DEFAULT_CONFIG,
         missing_value={"fieldList": [], "searchTabs": []},
+    )
+
+    time_allowed = schema.Int(
+        title=_("label_time_allowed", default="Time limit of the Solr queries"),
+        description=_(
+            "help_time_allowed",
+            default=(
+                "The time limit of the Solr queries of the search services,"
+                " in milliseconds. Without a value the default of the"
+                " package applies (30 seconds). The limit cannot be"
+                " switched off."
+            ),
+        ),
+        required=False,
+        default=None,
+        min=1,
     )
