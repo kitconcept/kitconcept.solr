@@ -253,6 +253,7 @@ What happens with a value that does not follow this format:
 
 - A value that is not base64-encoded JSON is ignored: the search runs without conditions (a warning is logged).
 - Decoded conditions that do not follow the format above are rejected with a `400 Bad Request`.
+- Conditions that follow the format but that Solr rejects (a field that is not in the schema, date math out of range) also give a `400 Bad Request`.
 
 ---
 

@@ -13,6 +13,7 @@ from kitconcept.solr.services.solr_time_limit import time_limit_params
 from kitconcept.solr.services.solr_utils import SolrConfig
 from kitconcept.solr.services.solr_utils_extra import SolrExtraConditions
 from kitconcept.solr.services.solr_validation import quoted
+from kitconcept.solr.services.solr_validation import solr_bad_request
 from plone import api
 from plone.app.multilingual.interfaces import ITranslatable
 from plone.app.multilingual.interfaces import ITranslationManager
@@ -283,7 +284,8 @@ class SolrSearch(Service):
         manager = queryUtility(ISolrConnectionManager)
         manager.setSearchTimeout()
         connection = manager.getConnection()
-        raw_result = connection.search(**query, **time_limit_params()).read()
+        with solr_bad_request():
+            raw_result = connection.search(**query, **time_limit_params()).read()
         result = json.loads(raw_result)
         check_time_limit(result.get("responseHeader"))
         return result

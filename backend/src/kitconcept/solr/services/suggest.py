@@ -6,6 +6,7 @@ from kitconcept.solr.services.solr_time_limit import time_limit_params
 from kitconcept.solr.services.solr_utils import escape
 from kitconcept.solr.services.solr_utils import replace_reserved
 from kitconcept.solr.services.solr_validation import quoted
+from kitconcept.solr.services.solr_validation import solr_bad_request
 from plone import api
 from plone.restapi.interfaces import ISerializeToJson
 from plone.restapi.interfaces import ISerializeToJsonSummary
@@ -82,7 +83,8 @@ class SolrSuggest(Service):
         querystring = urllib.parse.urlencode(d, doseq=True)
         url = "{}/{}".format(connection.solrBase, f"suggest?{querystring}")
         try:
-            res = connection.doGet(url, {"Accept": "application/json"})
+            with solr_bad_request():
+                res = connection.doGet(url, {"Accept": "application/json"})
             data = json.loads(res.read())
             try:
                 check_time_limit(data.get("responseHeader"))

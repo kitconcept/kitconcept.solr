@@ -6,6 +6,8 @@ they are restricted to the characters such a token is made of. Anything
 else is a ``BadRequest`` (400): never dropped silently, never passed on.
 """
 
+from collective.solr.exceptions import SolrConnectionException
+from contextlib import contextmanager
 from zExceptions import BadRequest
 
 import re
@@ -80,3 +82,24 @@ def quoted(value: str) -> str:
     only these are escaped: every other character is kept as it is.
     """
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+@contextmanager
+def solr_bad_request():
+    """Turn a query that Solr rejects into a BadRequest.
+
+    Input that passes the checks above can still be wrong for the
+    schema: a field that does not exist, a date range on a field that
+    holds no dates, date math that leaves the range of dates. Solr
+    answers such a query with a 400, and so does the service. The
+    message of Solr is not passed on.
+    """
+    try:
+        yield
+    except SolrConnectionException as exc:
+        if str(exc.httpcode) == "400":
+            raise BadRequest(
+                "Solr rejected the query: a field name, a value or a parameter "
+                "of the request does not fit the Solr schema"
+            ) from exc
+        raise
