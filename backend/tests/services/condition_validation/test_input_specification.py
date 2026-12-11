@@ -23,6 +23,7 @@ then answers with a 400 as well, with a message of its own. So the
 accepted input of the service level uses fields of the schema.
 """
 
+from kitconcept.solr.services.solr_utils import FACET_KEY_SELECTED
 from kitconcept.solr.services.solr_utils import FacetConditions
 from kitconcept.solr.services.solr_utils_extra import SolrExtraConditions
 from zExceptions import BadRequest
@@ -146,7 +147,7 @@ def row_for_field(name) -> list:
 
 
 def facet_for_field(name: str) -> dict:
-    return {name: {"c": {"a": True}}}
+    return {name: {FACET_KEY_SELECTED: {"a": True}}}
 
 
 # --- Table 3: the rows of extra_conditions ---------------------------------

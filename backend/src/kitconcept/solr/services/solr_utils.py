@@ -126,6 +126,20 @@ class SolrConfig:
         return self.listOfFacetFields[group_select]
 
 
+# The keys of the value of a field in facet_conditions. On the wire they
+# are single letters, to keep the encoded parameter small.
+# MUST match the keys in the frontend:
+# frontend/packages/volto-solr/src/components/theme/SolrSearch/facetConditionKeys.js
+#
+# The selected values of the facet: an object of value -> selected
+FACET_KEY_SELECTED = "c"
+# The text typed into the filter box of the facet: only the values that
+# contain it are listed (facet.contains)
+FACET_KEY_CONTAINS = "p"
+# The "show more" flag: list more values of the facet
+FACET_KEY_MORE = "m"
+
+
 class FacetConditions:
     config: dict
     # The limits are hardcoded ATM and limit_less MUST match the on the client.
@@ -152,8 +166,8 @@ class FacetConditions:
             validate_field_name(name, param)
             if (
                 not isinstance(field, dict)
-                or not isinstance(field.get("c", {}), dict)
-                or not isinstance(field.get("p", ""), str)
+                or not isinstance(field.get(FACET_KEY_SELECTED, {}), dict)
+                or not isinstance(field.get(FACET_KEY_CONTAINS, ""), str)
             ):
                 raise BadRequest(
                     f"Invalid '{param}' for the field '{name}' [{field!r}]"
@@ -188,7 +202,7 @@ class FacetConditions:
     def value_conditions(cls, field_name, field):
         return (
             cls.value_condition(field_name, key, value)
-            for key, value in field.get("c", {}).items()
+            for key, value in field.get(FACET_KEY_SELECTED, {}).items()
             if cls.value_condition(field_name, key, value) is not None
         )
 
@@ -247,16 +261,16 @@ class FacetConditions:
     @property
     def contains_query(self):
         return {
-            f"f.{name}.facet.contains": config.get("p", "")
+            f"f.{name}.facet.contains": config.get(FACET_KEY_CONTAINS, "")
             for name, config in self.config.items()
-            if config.get("p", "")
+            if config.get(FACET_KEY_CONTAINS, "")
         }
 
     def more_query(self, facet_fields, multiplier):
         return {
             f"f.{field['name']}.facet.limit": (
                 multiplier * self.limit_more
-                if self.config.get(field["name"], {}).get("m", False)
+                if self.config.get(field["name"], {}).get(FACET_KEY_MORE, False)
                 else multiplier * (self.limit_less + 1)
             )
             for field in facet_fields
@@ -266,7 +280,7 @@ class FacetConditions:
         return {
             field["name"]: (
                 multiplier * self.limit_more
-                if self.config.get(field["name"], {}).get("m", False)
+                if self.config.get(field["name"], {}).get(FACET_KEY_MORE, False)
                 else multiplier * (self.limit_less + 1)
             )
             for field in facet_fields

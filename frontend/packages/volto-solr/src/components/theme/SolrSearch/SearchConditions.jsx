@@ -2,6 +2,11 @@ import { SearchConditionsField } from './SearchConditionsField';
 import { useCallback, useMemo } from 'react';
 import { bToA, aToB } from './base64Helpers';
 import { useVocabs } from './vocabs/useVocab';
+import {
+  FACET_KEY_CONTAINS,
+  FACET_KEY_MORE,
+  FACET_KEY_SELECTED,
+} from './facetConditionKeys';
 
 const emptyArray = [];
 
@@ -44,8 +49,8 @@ export const pruneConditionTree = (conditionTree) =>
       ...condition,
       ...prunedField(fieldName, {
         ...prunedField(
-          'c',
-          Object.entries(field.c || {}).reduce(
+          FACET_KEY_SELECTED,
+          Object.entries(field[FACET_KEY_SELECTED] || {}).reduce(
             (fieldC, [value, checked]) => ({
               ...fieldC,
               ...(checked ? { [value]: true } : undefined),
@@ -53,8 +58,10 @@ export const pruneConditionTree = (conditionTree) =>
             {},
           ),
         ),
-        ...(field.p ? { p: field.p } : undefined),
-        ...(field.m ? { m: true } : undefined),
+        ...(field[FACET_KEY_CONTAINS]
+          ? { [FACET_KEY_CONTAINS]: field[FACET_KEY_CONTAINS] }
+          : undefined),
+        ...(field[FACET_KEY_MORE] ? { [FACET_KEY_MORE]: true } : undefined),
       }),
     }),
     {},
@@ -87,8 +94,8 @@ export const SearchConditions = ({
         ...conditionTree,
         [fieldName]: {
           ...(conditionTree[fieldName] || {}),
-          c: {
-            ...(conditionTree[fieldName]?.c || {}),
+          [FACET_KEY_SELECTED]: {
+            ...(conditionTree[fieldName]?.[FACET_KEY_SELECTED] || {}),
             [value]: checked,
           },
         },
@@ -102,7 +109,7 @@ export const SearchConditions = ({
         ...conditionTree,
         [fieldName]: {
           ...(conditionTree[fieldName] || {}),
-          p: contains,
+          [FACET_KEY_CONTAINS]: contains,
         },
       })),
     [setConditionTree],
@@ -114,7 +121,7 @@ export const SearchConditions = ({
         ...conditionTree,
         [fieldName]: {
           ...(conditionTree[fieldName] || {}),
-          m: more(conditionTree[fieldName]?.m),
+          [FACET_KEY_MORE]: more(conditionTree[fieldName]?.[FACET_KEY_MORE]),
         },
       })),
     [setConditionTree],
