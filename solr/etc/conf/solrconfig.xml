@@ -41,7 +41,7 @@
       -->
 
     <requestParsers addHttpRequestToContext="false"
-                    enableRemoteStreaming="true"
+                    enableRemoteStreaming="false"
                     formdataUploadLimitInKB="-1"
                     multipartUploadLimitInKB="-1"
     />
