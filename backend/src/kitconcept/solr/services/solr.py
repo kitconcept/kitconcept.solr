@@ -14,6 +14,7 @@ from kitconcept.solr.services.solr_utils import SolrConfig
 from kitconcept.solr.services.solr_utils_extra import SolrExtraConditions
 from kitconcept.solr.services.solr_validation import quoted
 from kitconcept.solr.services.solr_validation import solr_bad_request
+from kitconcept.solr.services.solr_validation import validate_sort
 from plone import api
 from plone.app.multilingual.interfaces import ITranslatable
 from plone.app.multilingual.interfaces import ITranslationManager
@@ -356,6 +357,11 @@ class SolrSearch(Service):
         start = form.get("start")
         rows = form.get("rows")
         sort = form.get("sort")
+        if isinstance(sort, list | tuple):
+            # A repeated parameter: Solr reads the first one only.
+            sort = sort[0] if sort else None
+        if sort is not None:
+            sort = validate_sort(sort)
         portal_type = form.get("portal_type")
         keep_full_solr_response = (
             form.get("keep_full_solr_response", "").lower() == "true"

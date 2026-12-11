@@ -166,7 +166,7 @@ The `@solr` service provides full-text search capabilities via Solr.
 | `q` | string | Search query. If empty or omitted, returns all results. |
 | `start` | integer | Offset for pagination (0-based). |
 | `rows` | integer | Number of results to return. |
-| `sort` | string | Solr sort parameter (e.g., `Title asc`). |
+| `sort` | string | Sort order: a comma separated list of `<field> asc` or `<field> desc` (e.g., `sortable_title asc` or `effective desc,sortable_title asc`), where the field is a field of the Solr schema or `score`. The field names follow the same rules as in `extra_conditions`. Functions and any other form are rejected with a `400 Bad Request`. Without it, or with an empty value, the results are sorted by relevance. |
 | `group_select` | integer | Index of the search tab/filter group to use (0-based). Defaults to 0 if filters are configured. |
 | `portal_type` | string[] | Filter by portal type(s). |
 | `path_prefix` | string | Restrict search to a specific path. Use trailing `/` to exclude the folder itself. A path that does not exist is not an error: nothing is found. A folder that the user may not see is treated the same way: the path is searched as given, without the translations of the folder, and the documents below it that the user may see are found. |
