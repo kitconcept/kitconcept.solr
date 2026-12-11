@@ -1,3 +1,4 @@
+from kitconcept.solr.services.solr_validation import validate_field_name
 from plone import api
 from zExceptions import BadRequest
 
@@ -132,7 +133,32 @@ class FacetConditions:
     limit_more: int = 100
 
     def __init__(self, config: dict):
-        self.config = config
+        self.config = self.validated(config)
+
+    @staticmethod
+    def validated(config) -> dict:
+        """Return the config, or raise BadRequest if it is malformed.
+
+        The keys are field names that are written into the filter
+        queries, the exclusion tags and the names of the facet
+        parameters: they have to be field names and nothing else.
+        """
+        param = "facet_conditions"
+        if not isinstance(config, dict):
+            raise BadRequest(
+                f"Invalid '{param}' [{config!r}], needs an object keyed by field name"
+            )
+        for name, field in config.items():
+            validate_field_name(name, param)
+            if (
+                not isinstance(field, dict)
+                or not isinstance(field.get("c", {}), dict)
+                or not isinstance(field.get("p", ""), str)
+            ):
+                raise BadRequest(
+                    f"Invalid '{param}' for the field '{name}' [{field!r}]"
+                )
+        return config
 
     @classmethod
     def from_encoded(cls, raw: str | None):

@@ -174,3 +174,220 @@ class TestUtilsExtraConditionsString:
         obj = SolrExtraConditions(config)
         with pytest.raises(BadRequest):
             obj.query_list()
+
+
+# Field names a custom frontend may filter on: the fields are not known
+# here, so every name Solr could hold has to pass.
+VALID_FIELD_NAMES = [
+    "Title",
+    "portal_type",
+    "review_state",
+    "_version_",
+    "_root_",
+    "_text_",
+    "_nest_path_",
+    "_QUERY_",
+    "_Val_",
+    "_query",
+    "query_",
+    "attr_dc.title",
+    "my-field",
+    "field.sub-name_1",
+    "2nd_field",
+    "Straße_s",
+    "名前",
+    "and",
+    "ORder",
+]
+
+# Not field names: each of them would change the structure of the
+# filter query.
+INVALID_FIELD_NAMES = [
+    "{!join from=Language to=Language}Title",
+    "{!tag=typefilter}Title",
+    "{!significantTerms field=SearchableText}Title",
+    "*:* || Title",
+    "Title:x || Title",
+    "_query_:\"{!join from=a to=b v='Title:x'}\" && Language",
+    "x type=join from=a to=b v='Title:x'",
+    "-Title",
+    "+Title",
+    "!Title",
+    "(Title",
+    "Title)",
+    "Title^2",
+    "Title~",
+    "Title*",
+    "Ti tle",
+    "Title ",
+    " Title",
+    "Title\n",
+    "Title\t",
+    "a:b",
+    "a/b",
+    "a\\b",
+    'a"b',
+    "a'b",
+    "$q",
+    "a=b",
+    ".Title",
+    "",
+    "AND",
+    "OR",
+    "NOT",
+    # the magic field names of the query parser
+    "_query_",
+    "_val_",
+    1,
+    None,
+    ["Title"],
+    {"Title": 1},
+]
+
+VALID_RANGE_BOUNDS = [
+    "2021-02-01T00:00:00Z",
+    "2021-02-01T00:00:00.123Z",
+    "NOW",
+    "NOW-7DAYS",
+    "NOW/DAY-1MONTH",
+    "NOW/DAY+1DAY",
+    "NOW/HOUR",
+    "NOW+6MONTHS/DAY",
+    "NOW-1YEAR+2MONTHS-3DAYS/DATE",
+    "NOW-500MILLIS",
+    "NOW+1MILLISECOND",
+    "2021-02-01T00:00:00Z/DAY",
+    "2021-02-01T00:00:00Z+6MONTHS/DAY",
+    "-0009-01-01T00:00:00Z",
+    "12021-02-01T00:00:00Z",
+    "*",
+    "42",
+    "1.5",
+    "-3",
+]
+
+INVALID_RANGE_BOUNDS = [
+    "* TO *] && Title:x && created:[*",
+    "x:y",
+    "x",
+    "now",
+    "NOW-7days",
+    "NOW-7",
+    "NOW-DAY",
+    "NOW/7DAYS",
+    "NOW+1FORTNIGHT",
+    "NOW*",
+    "**",
+    "2021-02-01",
+    "2021-02-01T00:00:00",
+    "2021-02-01T00:00:00+01:00",
+    "2021-02-01 00:00:00Z",
+    "1e5",
+    "1.",
+    "+3",
+    "--3",
+    "a",
+    "* TO *] && _query_:\"{!join from=a to=b v='Title:x'}\" && created:[*",
+    "NOW TO *]",
+    "NOW ",
+    "a b",
+    "x]",
+    "x}",
+    "[x",
+    "{x",
+    '"x"',
+    "(x)",
+    "a||b",
+    "a&&b",
+    "NOW\n",
+    "",
+    5,
+    None,
+    ["NOW"],
+]
+
+
+class TestUtilsExtraConditionsFieldName:
+    @pytest.mark.parametrize("name", VALID_FIELD_NAMES)
+    def test_valid_field_name_string(self, name):
+        obj = SolrExtraConditions([[name, "string", {"in": ["term1"]}]])
+        assert obj.query_list() == [f'{name}:("term1")']
+
+    @pytest.mark.parametrize("name", VALID_FIELD_NAMES)
+    def test_valid_field_name_date_range(self, name):
+        obj = SolrExtraConditions([[name, "date-range", {"ge": "NOW-7DAYS"}]])
+        assert obj.query_list() == [f"{name}:[NOW-7DAYS TO *]"]
+
+    @pytest.mark.parametrize("name", INVALID_FIELD_NAMES)
+    @pytest.mark.parametrize(
+        "kind,condition",
+        [("string", {"in": ["term1"]}), ("date-range", {"ge": "NOW-7DAYS"})],
+    )
+    def test_invalid_field_name(self, name, kind, condition):
+        obj = SolrExtraConditions([[name, kind, condition]])
+        with pytest.raises(BadRequest) as exc_info:
+            obj.query_list()
+        assert "Invalid field name in 'extra_conditions'" in str(exc_info.value)
+
+    def test_invalid_field_name_with_empty_terms(self):
+        # The name is checked even if the row adds no filter.
+        obj = SolrExtraConditions([["{!tag=typefilter}Title", "string", {"in": []}]])
+        with pytest.raises(BadRequest):
+            obj.query_list()
+
+
+class TestUtilsExtraConditionsRangeBound:
+    @pytest.mark.parametrize("key,left,right", [("ge", "[", "*]"), ("gr", "{", "*]")])
+    @pytest.mark.parametrize("bound", VALID_RANGE_BOUNDS)
+    def test_valid_lower_bound(self, bound, key, left, right):
+        obj = SolrExtraConditions([["start", "date-range", {key: bound}]])
+        assert obj.query_list() == [f"start:{left}{bound} TO {right}"]
+
+    @pytest.mark.parametrize("key,right", [("le", "]"), ("ls", "}")])
+    @pytest.mark.parametrize("bound", VALID_RANGE_BOUNDS)
+    def test_valid_upper_bound(self, bound, key, right):
+        obj = SolrExtraConditions([["start", "date-range", {key: bound}]])
+        assert obj.query_list() == [f"start:[* TO {bound}{right}"]
+
+    @pytest.mark.parametrize("key", ["ge", "gr", "le", "ls"])
+    @pytest.mark.parametrize("bound", INVALID_RANGE_BOUNDS)
+    def test_invalid_bound(self, bound, key):
+        obj = SolrExtraConditions([["start", "date-range", {key: bound}]])
+        with pytest.raises(BadRequest) as exc_info:
+            obj.query_list()
+        assert "Invalid range bound in 'extra_conditions'" in str(exc_info.value)
+
+
+class TestUtilsExtraConditionsMalformed:
+    """Malformed input is a BadRequest, not an unhandled error."""
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"start": "date-range"},
+            "start",
+            1,
+            [["start", "string", "term1"]],
+            [["start", "string", ["term1"]]],
+            [["start", "string", None]],
+            [["start", "date-range", "NOW"]],
+            [["start", "date-range", None]],
+            [["start", "string", {}]],
+            [["start", "string", {"in": [1]}]],
+            [["start", "string", {"in": [None]}]],
+            [["start", "string", {"in": [["term1"]]}]],
+            [["start", "string", {"in": ["term1", 2]}]],
+            [["start", ["string"], {"in": ["term1"]}]],
+            [["start", None, {"in": ["term1"]}]],
+            ["abc"],
+            [1],
+        ],
+    )
+    def test_bad_request(self, config):
+        obj = SolrExtraConditions(config)
+        with pytest.raises(BadRequest):
+            obj.query_list()
+
+    def test_date_range_without_bounds(self):
+        obj = SolrExtraConditions([["start", "date-range", {}]])
+        assert obj.query_list() == ["start:[* TO *]"]
