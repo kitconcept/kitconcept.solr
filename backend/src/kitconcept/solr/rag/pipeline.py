@@ -32,6 +32,7 @@ future evaluation harness).
 from collective.solr.exceptions import SolrConnectionException
 from collective.solr.interfaces import ISolrConnectionManager
 from collective.solr.parser import SolrResponse
+from contextlib import nullcontext
 from dataclasses import dataclass
 from dataclasses import field
 from kitconcept.solr.rag.client import LLMClient
@@ -50,6 +51,7 @@ from kitconcept.solr.services.solr_time_limit import time_limit_params
 from kitconcept.solr.services.solr_utils import escape
 from kitconcept.solr.services.solr_utils import replace_reserved
 from kitconcept.solr.services.solr_validation import quoted
+from kitconcept.solr.services.solr_validation import solr_bad_request
 from plone import api
 from zope.component import queryUtility
 
@@ -105,6 +107,9 @@ def run_rag_search(
         documents carry the denormalized type/creator/date/state of
         their parent, the keyword leg matches parent documents
         directly.
+
+    :raises BadRequest: Solr rejected a retrieval query of a request
+        with extra_filters (see ``rejected_conditions``).
     """
     client = LLMClient(config)
     try:
@@ -119,14 +124,16 @@ def run_rag_search(
             ERROR_SOLR_UNAVAILABLE, "no Solr connection (solr inactive?)"
         )
     try:
-        chunks = search_chunks(
-            conn, vector, security_filter, path_prefix, lang, extra_filters
-        )
+        with rejected_conditions(extra_filters):
+            chunks = search_chunks(
+                conn, vector, security_filter, path_prefix, lang, extra_filters
+            )
         knn_parents = parent_ranking(chunks)
         if config.retrieval == RETRIEVAL_HYBRID:
-            keyword_parents = search_keyword(
-                conn, question, security_filter, path_prefix, lang, extra_filters
-            )
+            with rejected_conditions(extra_filters):
+                keyword_parents = search_keyword(
+                    conn, question, security_filter, path_prefix, lang, extra_filters
+                )
             fused_parents = rrf_fuse([knn_parents, keyword_parents])
         else:
             fused_parents = knn_parents
@@ -162,6 +169,25 @@ def run_rag_search(
 def get_connection():
     manager = queryUtility(ISolrConnectionManager)
     return manager.getConnection() if manager is not None else None
+
+
+def rejected_conditions(extra_filters: list[str] | None):
+    """Turn a retrieval query that Solr rejects into a BadRequest.
+
+    Only for a request that carries conditions (extra_filters), and
+    only around the two retrieval queries, which carry them: the
+    conditions can pass the checks of the service and still be wrong
+    for the schema, and then the 400 of Solr is the fault of the
+    request, as on the other search services (solr_bad_request).
+
+    Without conditions no input of the request can make Solr reject a
+    query: the question is escaped, the path prefix and the language
+    are quoted. A 400 is then a fault of the configuration (a vector
+    of the wrong size, a missing field), and so is a 400 for one of
+    the follow-up queries, which carry no input of the request. These
+    stay a Solr error, reported as solr_unavailable.
+    """
+    return solr_bad_request() if extra_filters else nullcontext()
 
 
 def checked(solr_response):

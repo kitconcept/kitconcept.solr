@@ -1,0 +1,1 @@
+Document that `@rag-search` answers with a 400 when Solr rejects the conditions of the request. @reebalazs
