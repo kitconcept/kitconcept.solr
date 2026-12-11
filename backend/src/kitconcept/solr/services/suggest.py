@@ -1,5 +1,8 @@
 from .solr import security_filter
 from collective.solr.interfaces import ISolrConnectionManager
+from kitconcept.solr.services.solr_time_limit import check_time_limit
+from kitconcept.solr.services.solr_time_limit import SearchTimeLimitExceeded
+from kitconcept.solr.services.solr_time_limit import time_limit_params
 from kitconcept.solr.services.solr_utils import escape
 from kitconcept.solr.services.solr_utils import replace_reserved
 from kitconcept.solr.services.solr_utils_extra import SolrExtraConditions
@@ -90,6 +93,7 @@ class SolrSuggest(Service):
                 *extra_fq,
             ],
             "defType": "lucene",
+            **time_limit_params(),
         }
 
         if lang:
@@ -111,6 +115,11 @@ class SolrSuggest(Service):
         try:
             res = connection.doGet(url, {"Accept": "application/json"})
             data = json.loads(res.read())
+            try:
+                check_time_limit(data.get("responseHeader"))
+            except SearchTimeLimitExceeded as exc:
+                # No partial result: reported like a missing response
+                data = {"error": str(exc)}
         finally:
             if not connection.persistent:
                 connection.conn.close()

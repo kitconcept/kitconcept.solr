@@ -104,3 +104,19 @@ class IKitconceptSolrSettings(Interface):
         required=False,
         default=False,
     )
+
+    time_allowed = schema.Int(
+        title=_("label_time_allowed", default="Time limit of the Solr queries"),
+        description=_(
+            "help_time_allowed",
+            default=(
+                "The time limit of the Solr queries of the search services,"
+                " in milliseconds. Without a value the default of the"
+                " package applies (30 seconds). The limit cannot be"
+                " switched off."
+            ),
+        ),
+        required=False,
+        default=None,
+        min=1,
+    )

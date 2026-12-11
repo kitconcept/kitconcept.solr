@@ -1,0 +1,1 @@
+The search services limit the time of their Solr queries (`timeAllowed`, 30 seconds, or the `kitconcept.solr.time_allowed` registry record) and report a query that Solr gave up instead of returning a partial result. @reebalazs

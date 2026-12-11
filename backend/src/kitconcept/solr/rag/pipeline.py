@@ -44,6 +44,9 @@ from kitconcept.solr.rag.config import TOP_K
 from kitconcept.solr.rag.prompt import build_prompt
 from kitconcept.solr.rag.prompt import strip_thinking
 from kitconcept.solr.rag.prompt import SYSTEM_PROMPT
+from kitconcept.solr.services.solr_time_limit import check_time_limit
+from kitconcept.solr.services.solr_time_limit import SearchTimeLimitExceeded
+from kitconcept.solr.services.solr_time_limit import time_limit_params
 from kitconcept.solr.services.solr_utils import escape
 from kitconcept.solr.services.solr_utils import replace_reserved
 from kitconcept.solr.services.solr_validation import quoted
@@ -61,6 +64,7 @@ ERROR_NOT_CONFIGURED = "not_configured"
 ERROR_EMBEDDING_FAILED = "embedding_failed"
 ERROR_GENERATION_FAILED = "generation_failed"
 ERROR_SOLR_UNAVAILABLE = "solr_unavailable"
+ERROR_SEARCH_TIMEOUT = "search_timeout"
 
 CHUNK_FIELD_LIST = "UID,parent_uid,parent_title,chunk_text,path_string,score"
 SOURCE_FIELD_LIST = "UID,Title,Description,Type,path_string"
@@ -133,6 +137,11 @@ def run_rag_search(
             return RagResult()
         context_chunks = assemble_context(conn, chunks, fused_parents)
         sources = build_sources(conn, fused_parents, context_chunks)
+    except SearchTimeLimitExceeded as e:
+        # No answer on a partial retrieval: it would be grounded on
+        # whatever Solr happened to find in time.
+        logger.warning("rag-search: %s", e)
+        return RagResult.failure(ERROR_SEARCH_TIMEOUT, str(e))
     except (SolrConnectionException, OSError) as e:
         # collective.solr raises raw socket errors (e.g.
         # ConnectionRefusedError) when the Solr server is down
@@ -153,6 +162,12 @@ def run_rag_search(
 def get_connection():
     manager = queryUtility(ISolrConnectionManager)
     return manager.getConnection() if manager is not None else None
+
+
+def checked(solr_response):
+    """The response, unless Solr gave up the query at the time limit."""
+    check_time_limit(getattr(solr_response, "responseHeader", None))
+    return solr_response
 
 
 def path_filter(path_prefix: str) -> str:
@@ -201,9 +216,10 @@ def search_chunks(
         fq=filter_queries,
         fl=CHUNK_FIELD_LIST,
         rows=TOP_K,
+        **time_limit_params(),
     )
     try:
-        return list(SolrResponse(response).results())
+        return list(checked(SolrResponse(response)).results())
     finally:
         response.close()
 
@@ -266,9 +282,10 @@ def search_keyword(
         fq=filter_queries,
         fl="UID",
         rows=TOP_K,
+        **time_limit_params(),
     )
     try:
-        results = SolrResponse(response).results()
+        results = checked(SolrResponse(response)).results()
     finally:
         response.close()
     return [flare["UID"] for flare in results]
@@ -331,9 +348,10 @@ def fetch_leading_chunks(conn, parent_uid: str, limit: int = 2) -> list[dict]:
         sort="chunk_index asc",
         fl=CHUNK_FIELD_LIST,
         rows=limit,
+        **time_limit_params(),
     )
     try:
-        return list(SolrResponse(response).results())
+        return list(checked(SolrResponse(response)).results())
     finally:
         response.close()
 
@@ -389,9 +407,10 @@ def fetch_parents(conn, uids: list[str]) -> dict[str, dict]:
         q=f"UID:({query})",
         fl=SOURCE_FIELD_LIST,
         rows=len(uids),
+        **time_limit_params(),
     )
     try:
-        results = SolrResponse(response).results()
+        results = checked(SolrResponse(response)).results()
     finally:
         response.close()
     return {flare["UID"]: flare for flare in results}

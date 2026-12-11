@@ -1,0 +1,1 @@
+Document the time limit of the Solr queries and the `kitconcept.solr.time_allowed` registry record. @reebalazs

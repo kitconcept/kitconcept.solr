@@ -8,6 +8,9 @@ from kitconcept.solr.services.solr_utils import FacetConditions
 from kitconcept.solr.services.solr_utils import get_facet_fields_result
 from kitconcept.solr.services.solr_utils import replace_colon
 from kitconcept.solr.services.solr_utils import replace_reserved
+from kitconcept.solr.services.solr_time_limit import check_time_limit
+from kitconcept.solr.services.solr_time_limit import SearchTimeLimitExceeded
+from kitconcept.solr.services.solr_time_limit import time_limit_params
 from kitconcept.solr.services.solr_utils import SolrConfig
 from kitconcept.solr.services.solr_utils_extra import SolrExtraConditions
 from kitconcept.solr.services.solr_validation import quoted
@@ -285,8 +288,9 @@ class SolrSearch(Service):
         manager = queryUtility(ISolrConnectionManager)
         manager.setSearchTimeout()
         connection = manager.getConnection()
-        raw_result = connection.search(**query).read()
+        raw_result = connection.search(**query, **time_limit_params()).read()
         result = json.loads(raw_result)
+        check_time_limit(result.get("responseHeader"))
         return result
 
     def enhance_result(
@@ -336,6 +340,15 @@ class SolrSearch(Service):
         return result
 
     def reply(self):
+        try:
+            return self._reply()
+        except SearchTimeLimitExceeded as exc:
+            # No partial result: it would miss documents, and all of
+            # the facet counts and the highlighting.
+            self.request.response.setStatus(503)
+            return {"error": {"type": "SearchTimeLimitExceeded", "message": str(exc)}}
+
+    def _reply(self):
         solr_config = SolrConfig()
         form: dict = self.request.form
         # Disable CSRF protection
