@@ -84,3 +84,79 @@ class TestSuggestPathPrefix(RequestParameter):
 
     def constructs(self, term):
         return path_constructs(term)
+
+
+class TestSolrPathPrefix:
+    """A path cannot be probed for existence through the @solr service.
+
+    With the multilingual option (the default) the service looks up
+    the folder at the path, to search its translations as well. A path
+    that the user may not see is treated like one that does not exist.
+    """
+
+    QUERIES = ({"q": ""}, {"q": "vacation"})
+
+    @pytest.mark.parametrize("params", QUERIES)
+    @pytest.mark.parametrize("suffix", ["", "/"])
+    def test_valid_path(self, get_summary, params, suffix):
+        status, observed = get_summary(
+            "/@solr", {**params, "path_prefix": "/public-folder" + suffix}
+        )
+        assert status == 200
+        assert "inner-page" in str(observed)
+        assert "public-page" not in str(observed)
+
+    @pytest.mark.parametrize("params", QUERIES)
+    @pytest.mark.parametrize("suffix", ["", "/", "/below", "/below/"])
+    @pytest.mark.parametrize("multilingual", [None, "true", "false"])
+    def test_hidden_path_cannot_be_told_from_absent_path(
+        self, get_summary, params, suffix, multilingual
+    ):
+        if multilingual:
+            params = {**params, "is_multilingual": multilingual}
+        observed = [
+            get_summary("/@solr", {**params, "path_prefix": f"/{doc_id}{suffix}"})
+            for doc_id in ("secret-page", "absent-page")
+        ]
+        assert observed[0] == observed[1]
+        status, found = observed[0]
+        assert status == 200
+        assert found[0] == 0
+
+    @pytest.mark.parametrize(
+        "path_prefix",
+        [
+            "/public-page/Title",
+            "/public-page/@@view",
+            "/@@plone",
+            "/acl_users",
+            "/public-page/../secret-page",
+            "/..",
+            "/../",
+            "/../..",
+            "/public-page/../..",
+            "/aq_parent",
+            "/aq_parent/aq_parent",
+            "/public-page/aq_parent/aq_parent",
+            "/aq_inner",
+            "/++api++",
+            "/++view++plone",
+            "/++resource++plone-logo.svg",
+            "/++nosuchnamespace++x",
+            "/@@nosuchview",
+            "/public-page/++view++view",
+            "/portal_catalog",
+            "/portal_catalog/searchResults",
+            "/%",
+            "/\x00",
+            "/ ",
+            "//",
+            "/.",
+            "/secret-page/Title",
+            '/absent" || *:* || "',
+        ],
+    )
+    def test_path_that_is_not_content_is_no_error(self, get_summary, path_prefix):
+        status, observed = get_summary("/@solr", {"q": "", "path_prefix": path_prefix})
+        assert status == 200
+        assert "secret-page" not in str(observed)

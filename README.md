@@ -169,7 +169,7 @@ The `@solr` service provides full-text search capabilities via Solr.
 | `sort` | string | Solr sort parameter (e.g., `Title asc`). |
 | `group_select` | integer | Index of the search tab/filter group to use (0-based). Defaults to 0 if filters are configured. |
 | `portal_type` | string[] | Filter by portal type(s). |
-| `path_prefix` | string | Restrict search to a specific path. Use trailing `/` to exclude the folder itself. |
+| `path_prefix` | string | Restrict search to a specific path. Use trailing `/` to exclude the folder itself. A path that does not exist is not an error: nothing is found. A folder that the user may not see is treated the same way: the path is searched as given, without the translations of the folder, and the documents below it that the user may see are found. |
 | `lang` | string | Filter by language code: an exact match on the `Language` field. A value that is no language of a document is not an error: nothing is found. Mutually exclusive with `is_multilingual`. |
 | `is_multilingual` | boolean | Search across all language folders (default: `true` unless `lang` is specified). |
 | `facet_conditions` | string | Base64-encoded JSON for facet filtering, an object keyed by field name. The field names follow the same rules as in `extra_conditions`, and so does a value that does not follow the format. |

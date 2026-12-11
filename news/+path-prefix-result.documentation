@@ -1,0 +1,1 @@
+Document what the `@solr` service does with a `path_prefix` that does not exist or that the user may not see. @reebalazs
