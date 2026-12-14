@@ -66,3 +66,11 @@ The rest of the options provide the baselines for the package and the `Search` c
 ## getNavigationWithExcluded action and reducer
 
 Currently not used from the frontend, we keep it for future implementation of the "Results breadcrumbs" feature and eventually will be removed in favor of extended redux in Volto core and plone.restapi.
+
+## Credits
+
+<img alt="Deutsches Zentrum für Luft- und Raumfahrt" src="https://github.com/kitconcept/kitconcept.solr/raw/main/docs/docs/_static/dlr.svg" width="230px" />
+
+<img alt="Forschungszentrum Jülich" src="https://github.com/kitconcept/kitconcept.solr/raw/main/docs/docs/_static/fz-juelich.svg" width="200px" />
+
+The development of this add-on has been kindly sponsored by [Forschungszentrum Jülich](https://fz-juelich.de) and the [German Aerospace Center (DLR)](https://dlr.de).

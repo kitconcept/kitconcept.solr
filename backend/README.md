@@ -82,6 +82,14 @@ See also the documentation of [Mockup and Patternslib](https://6.docs.plone.org/
 
 The project is licensed under GPLv2.
 
+## Credits
+
+<img alt="Deutsches Zentrum für Luft- und Raumfahrt" src="https://github.com/kitconcept/kitconcept.solr/raw/main/docs/docs/_static/dlr.svg" width="230px" />
+
+<img alt="Forschungszentrum Jülich" src="https://github.com/kitconcept/kitconcept.solr/raw/main/docs/docs/_static/fz-juelich.svg" width="200px" />
+
+The development of this add-on has been kindly sponsored by [Forschungszentrum Jülich](https://fz-juelich.de) and the [German Aerospace Center (DLR)](https://dlr.de).
+
 ## Credits and acknowledgements 🙏
 
 Generated from the [`cookieplone-templates`  template](https://github.com/plone/cookieplone-templates/tree/main/) on 2025-07-22 22:24:40.. A special thanks to all contributors and supporters!

@@ -604,6 +604,14 @@ The Solr configuration is located in `solr/etc/conf/`:
 | `stopwords.txt` | Common words to ignore in search. |
 | `mapping-FoldToASCII.txt` | Character folding for diacritics. |
 
+## Credits
+
+<img alt="Deutsches Zentrum für Luft- und Raumfahrt" src="https://github.com/kitconcept/kitconcept.solr/raw/main/docs/docs/_static/dlr.svg" width="230px" />
+
+<img alt="Forschungszentrum Jülich" src="https://github.com/kitconcept/kitconcept.solr/raw/main/docs/docs/_static/fz-juelich.svg" width="200px" />
+
+The development of this add-on has been kindly sponsored by [Forschungszentrum Jülich](https://fz-juelich.de) and the [German Aerospace Center (DLR)](https://dlr.de).
+
 ---
 
 ## Credits and acknowledgements
