@@ -344,6 +344,7 @@ What to do: send one language code for each request.
 
 - A path that does not exist gave an error on `@solr` (with the multilingual option, which is the default). Now nothing is found, and it is no error. The same holds for a path that is not content of the site (a view, a method), and for a path that leads out of the site.
 - A folder that the user may not see is treated like a path that does not exist: the path is searched as it is given, and the translations of the folder are not searched. The documents below it that the user may see are still found.
+- Of the translations of the folder, only those are searched that the user may view. This changes nothing in what is found: the user finds nothing below a translation that the user may not view.
 - A path of any length is accepted. Before, a path of about a thousand characters gave a `500` on `@solr`.
 
 What to do: nothing, unless the client relied on the error for a wrong path.
@@ -353,6 +354,12 @@ What to do: nothing, unless the client relied on the error for a wrong path.
 A request that Solr rejects (a field that is not in the schema, a date range on a field that holds no dates) is answered with a `400` and a fixed message. Before, the services answered with a `500`.
 
 What to do: handle a `400` of the services as an error of the request.
+
+#### Answer of `@solr`
+
+The `responseHeader` of the answer has no `params` any more. Before, it held the parameters of the Solr request that the service had built from the request: the query and the filters. The rest of the header (`status`, `QTime`) is passed on as before.
+
+What to do: nothing, unless the client read `responseHeader.params`. What the client sent, it knows itself.
 
 #### Time limit
 
