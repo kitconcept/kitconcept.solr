@@ -142,6 +142,26 @@ class SolrSearch(Service):
             path_prefix = "/".join(path_prefix_segments)
         return path_prefix
 
+    def _translation_paths(self, folder) -> list[str]:
+        """The paths of the folder and of its translations.
+
+        Only of the translations that the user may view: the paths
+        make the filter of the search, and a translation that the user
+        may not view has nothing below it that the user finds.
+        """
+        paths = ["/".join(folder.getPhysicalPath())]
+        if not ITranslatable.providedBy(folder):
+            # Untranslated
+            return paths
+        # The translation manager returns all the translations,
+        # whatever the user may see.
+        check_permission = getSecurityManager().checkPermission
+        for translation in ITranslationManager(folder).get_translations().values():
+            path = "/".join(translation.getPhysicalPath())
+            if path not in paths and check_permission("View", translation):
+                paths.append(path)
+        return paths
+
     def _traverse(self, relative_path: str):
         """The content of the site at the path, or None.
 
@@ -304,7 +324,13 @@ class SolrSearch(Service):
         with solr_bad_request():
             raw_result = connection.search(**query, **time_limit_params()).read()
         result = json.loads(raw_result)
-        check_time_limit(result.get("responseHeader"))
+        header = result.get("responseHeader")
+        check_time_limit(header)
+        if isinstance(header, dict):
+            # Solr echoes the parameters of the request: the query and
+            # the filters that the service built. They are not part of
+            # the answer of the service.
+            header.pop("params", None)
         return result
 
     def spellcheck_counts(self, words: list[str], query: dict) -> dict:
@@ -471,14 +497,7 @@ class SolrSearch(Service):
                         "/".join(filter(None, [portal_path, relative_path.rstrip("/")]))
                     ]
                 else:
-                    if ITranslatable.providedBy(folder):
-                        translations = (
-                            ITranslationManager(folder).get_translations().values()
-                        )
-                    else:
-                        # Untranslated
-                        translations = [folder]
-                    path_list = ("/".join(o.getPhysicalPath()) for o in translations)
+                    path_list = self._translation_paths(folder)
             else:
                 # Not multilingual. Search stricly in the given path.
                 if is_excluding:
