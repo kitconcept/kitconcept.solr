@@ -8,6 +8,7 @@ answer, and the service does not pass them on.
 """
 
 from kitconcept.solr.services.solr import SolrSearch
+from plone.app.multilingual.manager import TranslationManager
 from unittest import mock
 
 import pytest
@@ -117,6 +118,24 @@ class TestHiddenTranslation:
         # the whole answer, not only the documents that are found
         assert "geheimer-ordner" not in response.text
         assert "innere-seite" not in response.text
+
+    @pytest.mark.parametrize("prefix,expected", PREFIXES)
+    def test_any_version_of_the_translation_manager(
+        self, get_response, prefix, expected
+    ):
+        """Before 8.2.4 the translation manager gets the translations with
+        the permissions of the user, and raises Unauthorized."""
+
+        def get_translations(self):
+            brains = self.pcatalog.unrestrictedSearchResults(TranslationGroup=self.tg)
+            return {brain.Language: brain.getObject() for brain in brains}
+
+        with mock.patch.object(
+            TranslationManager, "get_translations", get_translations
+        ):
+            response = get_response("/@solr", {"q": "", "path_prefix": prefix})
+        assert found_paths(response) == expected
+        assert "geheimer-ordner" not in response.text
 
     def test_the_path_of_the_hidden_translation_finds_nothing(self, get_response):
         response = get_response("/@solr", {"q": "", "path_prefix": "/geheimer-ordner"})
