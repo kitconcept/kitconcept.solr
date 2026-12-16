@@ -153,12 +153,20 @@ class SolrSearch(Service):
         if not ITranslatable.providedBy(folder):
             # Untranslated
             return paths
-        # The translation manager returns all the translations,
-        # whatever the user may see.
+        # Not with get_translations of the translation manager: in some
+        # versions it raises Unauthorized if the user may not view one
+        # of the translations, with its id in the message, and in the
+        # others it returns them all, whatever the user may see.
+        catalog = api.portal.get_tool("portal_catalog")
+        brains = catalog.unrestrictedSearchResults(
+            TranslationGroup=ITranslationManager(folder).query_canonical()
+        )
         check_permission = getSecurityManager().checkPermission
-        for translation in ITranslationManager(folder).get_translations().values():
-            path = "/".join(translation.getPhysicalPath())
-            if path not in paths and check_permission("View", translation):
+        for brain in brains:
+            path = brain.getPath()
+            if path not in paths and check_permission(
+                "View", brain._unrestrictedGetObject()
+            ):
                 paths.append(path)
         return paths
 
