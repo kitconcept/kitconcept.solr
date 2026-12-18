@@ -1,0 +1,1 @@
+The `@solr` service no longer fails with a 500 for a long `path_prefix`: it filters the path by a term (`path_parents`) instead of a prefix query. @reebalazs

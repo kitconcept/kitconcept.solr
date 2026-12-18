@@ -2,25 +2,41 @@ from AccessControl.SecurityManagement import getSecurityManager
 from collective.solr.interfaces import ISolrConnectionManager
 from itertools import zip_longest
 from kitconcept.solr.services.solr_highlighting_utils import SolrHighlightingUtils
+from kitconcept.solr.services.solr_spellcheck import collation_params
+from kitconcept.solr.services.solr_spellcheck import emptied_spellcheck
+from kitconcept.solr.services.solr_spellcheck import filtered_spellcheck
+from kitconcept.solr.services.solr_spellcheck import MAX_VERIFIED_WORDS
+from kitconcept.solr.services.solr_spellcheck import words_to_verify
 from kitconcept.solr.services.solr_utils import escape
 from kitconcept.solr.services.solr_utils import FacetConditions
 from kitconcept.solr.services.solr_utils import get_facet_fields_result
 from kitconcept.solr.services.solr_utils import replace_colon
 from kitconcept.solr.services.solr_utils import replace_reserved
+from kitconcept.solr.services.solr_time_limit import check_time_limit
+from kitconcept.solr.services.solr_time_limit import SearchTimeLimitExceeded
+from kitconcept.solr.services.solr_time_limit import time_limit_params
 from kitconcept.solr.services.solr_utils import SolrConfig
 from kitconcept.solr.services.solr_utils_extra import SolrExtraConditions
+from kitconcept.solr.services.solr_validation import quoted
+from kitconcept.solr.services.solr_validation import solr_bad_request
+from kitconcept.solr.services.solr_validation import validate_sort
 from plone import api
 from plone.app.multilingual.interfaces import ITranslatable
 from plone.app.multilingual.interfaces import ITranslationManager
 from plone.base.utils import base_hasattr
 from plone.dexterity.content import DexterityContent
 from plone.restapi.services import Service
+from ZODB.POSException import ConflictError
 from zExceptions import BadRequest
+from zExceptions import Forbidden
+from zExceptions import NotFound
+from zExceptions import Unauthorized
 from zope.component import queryUtility
 from zope.interface import alsoProvides
 from zope.publisher.http import HTTPRequest
 
 import json
+import logging
 import plone.protect.interfaces
 import re
 
@@ -43,6 +59,50 @@ def security_filter():
         for r in roles
     ]
     return f"allowedRolesAndUsers:({' OR '.join(roles)})"
+
+
+logger = logging.getLogger("kitconcept.solr")
+
+# What the lookup of a path raises when the path is wrong or when the
+# user may not see what is there. Such a path is nothing to report: it
+# is a typo, an old link, or content that is not public.
+#
+# - Unauthorized: content that the user may not view, and whatever is
+#   below it; a method or a tool that needs a permission
+# - Forbidden: not raised by the traversal of the content types of
+#   Plone, but the other answer of Zope to "not allowed"
+# - NotFound: a name that starts with an underscore, a name below a
+#   method
+# - KeyError: a path that does not exist, a name below a view
+# - IndexError: an empty name in the path ("folder//page")
+# - AttributeError: a view or a namespace that does not exist
+#   ("@@nosuchview", "++nosuch++x")
+WRONG_PATH_ERRORS = (
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    KeyError,
+    IndexError,
+    AttributeError,
+)
+
+
+def text_query(query: str) -> str:
+    """The Solr query for a search text.
+
+    Both escaping and lowercasing reserved words is essential against
+    injection attacks. We only lowercase AND, OR, NOT, but keep e.g.
+    and or And. Also only lowercase a full word, and keep OReo intact.
+
+    An empty search text searches all terms.
+    """
+    term = f"({escape(replace_reserved(query))})" if query else "*"
+    return (
+        f"+(Title:{term}^5 OR Description:{term}^2 OR id:{term}^0.75 "
+        f"OR text_prefix:{term}^0.75 OR text_suffix:{term}^0.75 "
+        f"OR default:{term} OR body_text:{term} OR SearchableText:{term} "
+        f"OR Subject:{term} OR searchwords:({term})^1000) -showinsearch:False"
+    )
 
 
 re_relative_path = re.compile("^/+")
@@ -79,6 +139,68 @@ class SolrSearch(Service):
             path_prefix_segments = context_path_segments[len(portal_path) :]
             path_prefix = "/".join(path_prefix_segments)
         return path_prefix
+
+    def _translation_paths(self, folder) -> list[str]:
+        """The paths of the folder and of its translations.
+
+        Only of the translations that the user may view: the paths
+        make the filter of the search, and a translation that the user
+        may not view has nothing below it that the user finds.
+        """
+        paths = ["/".join(folder.getPhysicalPath())]
+        if not ITranslatable.providedBy(folder):
+            # Untranslated
+            return paths
+        # Not with get_translations of the translation manager: in some
+        # versions it raises Unauthorized if the user may not view one
+        # of the translations, with its id in the message, and in the
+        # others it returns them all, whatever the user may see.
+        catalog = api.portal.get_tool("portal_catalog")
+        brains = catalog.unrestrictedSearchResults(
+            TranslationGroup=ITranslationManager(folder).query_canonical()
+        )
+        check_permission = getSecurityManager().checkPermission
+        for brain in brains:
+            path = brain.getPath()
+            if path not in paths and check_permission(
+                "View", brain._unrestrictedGetObject()
+            ):
+                paths.append(path)
+        return paths
+
+    def _traverse(self, relative_path: str):
+        """The content of the site at the path, or None.
+
+        None if there is nothing at the path, if the user may not see
+        what is there, if it is not content (a view, a method...) or
+        if it is not in the site: the caller cannot tell these cases
+        apart.
+        """
+        try:
+            obj = self.context.restrictedTraverse(relative_path)
+        except ConflictError:
+            raise
+        except WRONG_PATH_ERRORS:
+            return None
+        except Exception:
+            # A general catch, because the answer must not depend on
+            # the path in any way: the search answers the same for a
+            # path that does not exist and for one that the user may
+            # not see. An error that escaped here would make the one
+            # path that raises it distinguishable from all the others.
+            # Nothing is expected to get here: it is logged, so it
+            # can be found and fixed.
+            logger.exception(
+                "Unexpected error in the lookup of the path prefix [%r]",
+                relative_path,
+            )
+            return None
+        if not base_hasattr(obj, "getPhysicalPath"):
+            return None
+        portal_path = api.portal.get().getPhysicalPath()
+        if tuple(obj.getPhysicalPath()[: len(portal_path)]) != tuple(portal_path):
+            return None
+        return obj
 
     def _group_select(self, solr_config: SolrConfig) -> int | None:
         group_select = self.request.form.get("group_select")
@@ -133,15 +255,6 @@ class SolrSearch(Service):
         collate: bool,
     ) -> dict:
         """Create a base query for the Solr search."""
-        # Note that both escaping and lowercasing reserved words is essential
-        # against injection attacks.
-        # We only lowercase AND, OR, NOT, but keep e.g. and or And
-        # Also only lowercase a full word, and keep OReo intact.
-        #
-        # In addition. support empty search to search all terms, in case this
-        # is configured.
-        term = f"({escape(replace_reserved(query))})" if query else "*"
-
         # Search
         #  q: query parameter
         # fq: the "filter query" parameter allows to restrict the search by filtering
@@ -170,12 +283,7 @@ class SolrSearch(Service):
         # - Text Substring * 0,5
         # - searchwords * 1000
         d = {
-            "q": (
-                f"+(Title:{term}^5 OR Description:{term}^2 OR id:{term}^0.75 "
-                f"OR text_prefix:{term}^0.75 OR text_suffix:{term}^0.75 "
-                f"OR default:{term} OR body_text:{term} OR SearchableText:{term} "
-                f"OR Subject:{term} OR searchwords:({term})^1000) -showinsearch:False"
-            ),
+            "q": text_query(query),
             "wt": "json",
             "hl": "true" if highlighting_utils.enabled else "false",
             "hl.fl": highlighting_utils.fields,
@@ -190,6 +298,8 @@ class SolrSearch(Service):
             "spellcheck": "on" if spellcheck else "off",
             "spellcheck.collate": "true" if collate else "false",
         }
+        if spellcheck and collate:
+            d.update(collation_params())
         if start is not None:
             d["start"] = start
         if rows is not None:
@@ -214,9 +324,63 @@ class SolrSearch(Service):
         manager = queryUtility(ISolrConnectionManager)
         manager.setSearchTimeout()
         connection = manager.getConnection()
-        raw_result = connection.search(**query).read()
+        with solr_bad_request():
+            raw_result = connection.search(**query, **time_limit_params()).read()
         result = json.loads(raw_result)
+        header = result.get("responseHeader")
+        check_time_limit(header)
+        if isinstance(header, dict):
+            # Solr echoes the parameters of the request: the query and
+            # the filters that the service built. They are not part of
+            # the answer of the service.
+            header.pop("params", None)
         return result
+
+    def spellcheck_counts(self, words: list[str], query: dict) -> dict:
+        """How many documents the user finds for each of the words.
+
+        One request for all of them: a facet query for each word, the
+        query that the service sends for a search text, counted over
+        what the filters of the search leave. The permission filter is
+        one of them, so these are the documents of the user.
+        """
+        keys = {f"w{index}": word for index, word in enumerate(words)}
+        result = self.search_solr(
+            query={
+                "q": "*:*",
+                "fq": query["fq"],
+                "rows": 0,
+                "wt": "json",
+                "facet": "true",
+                "facet.query": [
+                    f"{{!key={key}}}{text_query(word)}" for key, word in keys.items()
+                ],
+            }
+        )
+        counted = result["facet_counts"]["facet_queries"]
+        return {word: int(counted[key]) for key, word in keys.items()}
+
+    def verify_spellcheck(self, result: dict, query: dict) -> None:
+        """Leave in the spellcheck part only what the user can find.
+
+        If the words cannot be verified, nothing of them is passed on:
+        the search result is returned without suggestions.
+        """
+        spellcheck = result.get("spellcheck")
+        if not isinstance(spellcheck, dict):
+            return
+        try:
+            words = words_to_verify(spellcheck)[:MAX_VERIFIED_WORDS]
+            counts = self.spellcheck_counts(words, query) if words else {}
+            result["spellcheck"] = filtered_spellcheck(spellcheck, counts)
+        except ConflictError:
+            raise
+        except Exception:
+            logger.warning(
+                "The spellcheck suggestions could not be verified and are left out",
+                exc_info=True,
+            )
+            result["spellcheck"] = emptied_spellcheck(spellcheck)
 
     def enhance_result(
         self,
@@ -265,6 +429,15 @@ class SolrSearch(Service):
         return result
 
     def reply(self):
+        try:
+            return self._reply()
+        except SearchTimeLimitExceeded as exc:
+            # No partial result: it would miss documents, and all of
+            # the facet counts and the highlighting.
+            self.request.response.setStatus(503)
+            return {"error": {"type": "SearchTimeLimitExceeded", "message": str(exc)}}
+
+    def _reply(self):
         solr_config = SolrConfig()
         form: dict = self.request.form
         # Disable CSRF protection
@@ -275,6 +448,11 @@ class SolrSearch(Service):
         start = form.get("start")
         rows = form.get("rows")
         sort = form.get("sort")
+        if isinstance(sort, list | tuple):
+            # A repeated parameter: Solr reads the first one only.
+            sort = sort[0] if sort else None
+        if sort is not None:
+            sort = validate_sort(sort)
         portal_type = form.get("portal_type")
         keep_full_solr_response = (
             form.get("keep_full_solr_response", "").lower() == "true"
@@ -311,36 +489,42 @@ class SolrSearch(Service):
                 # All the translation folders have to be queried, if the
                 # multilingual option is selected. (By default.)
                 relative_path = re_relative_path.sub("", path_prefix)
-                folder = self.context.unrestrictedTraverse(relative_path)
-                if ITranslatable.providedBy(folder):
-                    translations = (
-                        ITranslationManager(folder).get_translations().values()
-                    )
+                folder = self._traverse(relative_path)
+                if folder is None:
+                    # Nothing there that the user may see: the given
+                    # path is searched as it is, like without the
+                    # multilingual option. A path that does not exist
+                    # and one that the user may not see thus give the
+                    # same answer: no error, and the documents below
+                    # the path that the user may see, if any.
+                    path_list = [
+                        "/".join(filter(None, [portal_path, relative_path.rstrip("/")]))
+                    ]
                 else:
-                    # Untranslated
-                    translations = [folder]
-                path_list = ("/".join(o.getPhysicalPath()) for o in translations)
+                    path_list = self._translation_paths(folder)
             else:
                 # Not multilingual. Search stricly in the given path.
                 if is_excluding:
                     path_prefix = path_prefix[:-1]
                 path_list = [portal_path + path_prefix]
+            # The path is filtered by a term, not by a prefix query:
+            # path_parents holds the path of a document and the paths
+            # of all its parents, as complete values. So `/something`
+            # does not match `/something-else`, and the length of the
+            # path does not matter (Solr answers a prefix query of a
+            # thousand characters with a 500, a stack overflow in
+            # Lucene). The path is quoted, so it stays one value.
             if is_excluding:
                 # Expressions with a trailing / will exclude the
-                # parent folder and include everything else.
-                path_expr = [f"path_string:{escape(path + '/')}*" for path in path_list]
-            else:
-                # Expression that include a folder must be split up to
-                # two conditions, to avoid `/something` to match
-                # '/something-else'.
+                # parent folder and include everything else. Each
+                # clause is complete in itself, so that the clauses of
+                # several paths can be ORed.
                 path_expr = [
-                    expr
+                    f"(+path_parents:{quoted(path)} -path_string:{quoted(path)})"
                     for path in path_list
-                    for expr in (
-                        f"path_string:{escape(path)}",
-                        f"path_string:{escape(path + '/')}*",
-                    )
                 ]
+            else:
+                path_expr = [f"path_parents:{quoted(path)}" for path in path_list]
             if len(path_expr) > 0:
                 d["fq"] = d["fq"] + ["(" + " OR ".join(path_expr) + ")"]
         if portal_type:
@@ -348,7 +532,9 @@ class SolrSearch(Service):
             escaped = [f'"{escape(txt)}"' for txt in portal_type]
             d["fq"] = d["fq"] + [f"Type:({' OR '.join(escaped)})"]
         if lang:
-            d["fq"] = d["fq"] + ["Language:(" + escape(lang) + ")"]
+            # Quoted: the language is one value of this filter, and
+            # a reserved word (AND, OR, NOT) is no query syntax.
+            d["fq"] = d["fq"] + [f"Language:{quoted(lang)}"]
 
         d["fq"] = d["fq"] + self.facet_conditions.field_conditions_solr
 
@@ -360,6 +546,7 @@ class SolrSearch(Service):
 
         # Run search
         result = self.search_solr(query=d)
+        self.verify_spellcheck(result, d)
 
         # Replace result with "Did you mean" response, if there are no results
         # and it's requested by the collate parameter
@@ -373,6 +560,7 @@ class SolrSearch(Service):
             collation = result["spellcheck"]["collations"][1]
             d["q"] = collation["collationQuery"]
             result = self.search_solr(query=d)
+            self.verify_spellcheck(result, d)
             result["collation_misspellings"] = collation["misspellingsAndCorrections"]
 
         # Enhance the result

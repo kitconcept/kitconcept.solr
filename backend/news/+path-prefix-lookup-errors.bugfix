@@ -1,0 +1,1 @@
+The `@solr` service logs an unexpected error of the lookup of the `path_prefix`, and stays silent only for a path that is wrong or not visible. @reebalazs

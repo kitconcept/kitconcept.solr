@@ -1,0 +1,1 @@
+Validate the field names of `facet_conditions`; decoded conditions that are malformed are rejected with a 400. @reebalazs
