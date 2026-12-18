@@ -1,1 +1,0 @@
-The `@solr` and `@solr-suggest` services answer with a 400 instead of a 500 when Solr rejects the query. @reebalazs

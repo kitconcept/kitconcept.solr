@@ -1,1 +1,0 @@
-The `sort` parameter of `@solr` only accepts a list of `<field> asc` or `<field> desc`: a function as the sort is rejected with a 400. @reebalazs

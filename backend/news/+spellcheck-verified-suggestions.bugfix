@@ -1,1 +1,0 @@
-The spellcheck suggestions and corrections of `@solr` only contain words that lead to results for the user, and their frequencies count only the documents that the user finds. @reebalazs

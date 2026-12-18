@@ -7,6 +7,76 @@
 -->
 
 <!-- towncrier release notes start -->
+## 2.0.1 (2026-12-18)
+
+### Backend
+
+
+#### New features:
+
+- The search services limit the time of their Solr queries (`timeAllowed`, 30 seconds, or the `kitconcept.solr.time_allowed` registry record) and report a query that Solr gave up instead of returning a partial result. @reebalazs 
+
+
+#### Bug fixes:
+
+- A `lang` that is a reserved word of the query syntax (`AND`, `OR`, `NOT`) finds nothing instead of making Solr reject the query: the language is quoted in `@solr` and `@solr-suggest`. @reebalazs 
+- Quote the `path_prefix` parameter of the `@solr-suggest` service. @reebalazs 
+- Quote the terms of the string conditions in `extra_conditions`, so that each term is one exact value. @reebalazs 
+- Reject the magic field names `_query_` and `_val_` of the Solr query parser as field names of `extra_conditions` and `facet_conditions`. @reebalazs 
+- The `@solr` and `@solr-suggest` services answer with a 400 instead of a 500 when Solr rejects the query. @reebalazs 
+- The `@solr` service does not return the parameters of its Solr request (`responseHeader.params`) in the answer. @reebalazs 
+- The `@solr` service logs an unexpected error of the lookup of the `path_prefix`, and stays silent only for a path that is wrong or not visible. @reebalazs 
+- The `@solr` service looks up a `path_prefix` with the permissions of the user. A path that does not exist, or a folder that the user may not see, is no error: the path is searched as given. @reebalazs 
+- The `@solr` service no longer answers with a 401 for a `path_prefix` folder that has a translation that the user may not view (with `plone.app.multilingual` before 8.2.4). @reebalazs 
+- The `@solr` service no longer fails with a 500 for a long `path_prefix`: it filters the path by a term (`path_parents`) instead of a prefix query. @reebalazs 
+- The `@solr` service searches only the translations of the `path_prefix` folder that the user may view. @reebalazs 
+- The `sort` parameter of `@solr` only accepts a list of `<field> asc` or `<field> desc`: a function as the sort is rejected with a 400. @reebalazs 
+- The field `allowedRolesAndUsers` cannot be used in `extra_conditions` and `facet_conditions`. @reebalazs 
+- The spellcheck suggestions and corrections of `@solr` only contain words that lead to results for the user, and their frequencies count only the documents that the user finds. @reebalazs 
+- Validate the field names and range bounds of `extra_conditions`; decoded conditions that are malformed are rejected with a 400. @reebalazs 
+- Validate the field names of `facet_conditions`; decoded conditions that are malformed are rejected with a 400. @reebalazs 
+
+
+#### Internal:
+
+- Name the keys of `facet_conditions` (`c`, `p`, `m`) with constants. @reebalazs 
+- The `@solr-suggest` service sends its filters as separate filter queries. @reebalazs 
+
+
+
+### Frontend
+
+#### Internal
+
+- Name the keys of `facet_conditions` (`c`, `p`, `m`) with constants. @reebalazs 
+
+
+
+### Project
+
+
+#### Internal
+
+- Run the changelog check also for pull requests against maintenance branches (`*.x`), not only `main`. @reebalazs 
+- Set `enableRemoteStreaming` to `false` in the Solr configuration. Solr 9 ignores the attribute, so nothing changes; the file no longer asks for remote streaming. @reebalazs 
+
+
+#### Documentation
+
+- Add upgrade notes on the stricter request parameters of the search services. @reebalazs 
+- Document that `allowedRolesAndUsers` cannot be used in a condition. @reebalazs 
+- Document that a condition that Solr rejects gives a 400. @reebalazs 
+- Document that the answer of `@solr` has no `responseHeader.params`, and which translations of the `path_prefix` folder are searched. @reebalazs 
+- Document that the spellcheck suggestions of `@solr` are verified against what the user can find. @reebalazs 
+- Document the field names of `facet_conditions`. @reebalazs 
+- Document the format of `extra_conditions` and what happens with a value that does not follow it. @reebalazs 
+- Document the format of the `sort` parameter of `@solr`. @reebalazs 
+- Document the time limit of the Solr queries and the `kitconcept.solr.time_allowed` registry record. @reebalazs 
+- Document what the `@solr` service does with a `path_prefix` that does not exist or that the user may not see. @reebalazs 
+- Document what the search services do with a `lang` that is no language code. @reebalazs 
+
+
+
 ## 2.0.0 (2026-08-22)
 
 ### Backend

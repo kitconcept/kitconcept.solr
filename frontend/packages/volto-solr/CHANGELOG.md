@@ -8,6 +8,12 @@
 
 <!-- towncrier release notes start -->
 
+## 2.0.1 (2026-12-18)
+
+### Internal
+
+- Name the keys of `facet_conditions` (`c`, `p`, `m`) with constants. @reebalazs 
+
 ## 2.0.0 (2026-08-22)
 
 ## 2.0.0-rc.0 (2026-08-14)

@@ -1,1 +1,0 @@
-Set `enableRemoteStreaming` to `false` in the Solr configuration. Solr 9 ignores the attribute, so nothing changes; the file no longer asks for remote streaming. @reebalazs
