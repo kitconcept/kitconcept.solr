@@ -51,5 +51,15 @@
         import_steps="componentregistry"
         />
   </genericsetup:upgradeSteps>
+  <genericsetup:upgradeSteps
+      profile="kitconcept.solr:default"
+      source="1004"
+      destination="1005"
+      >
+    <genericsetup:upgradeStep
+        title="Add the time_allowed registry record (time limit of the Solr queries)"
+        handler=".update_registry_schema"
+        />
+  </genericsetup:upgradeSteps>
 
 </configure>

@@ -32,6 +32,7 @@ future evaluation harness).
 from collective.solr.exceptions import SolrConnectionException
 from collective.solr.interfaces import ISolrConnectionManager
 from collective.solr.parser import SolrResponse
+from contextlib import nullcontext
 from dataclasses import dataclass
 from dataclasses import field
 from kitconcept.solr.rag.client import LLMClient
@@ -44,8 +45,13 @@ from kitconcept.solr.rag.config import TOP_K
 from kitconcept.solr.rag.prompt import build_prompt
 from kitconcept.solr.rag.prompt import strip_thinking
 from kitconcept.solr.rag.prompt import SYSTEM_PROMPT
+from kitconcept.solr.services.solr_time_limit import check_time_limit
+from kitconcept.solr.services.solr_time_limit import SearchTimeLimitExceeded
+from kitconcept.solr.services.solr_time_limit import time_limit_params
 from kitconcept.solr.services.solr_utils import escape
 from kitconcept.solr.services.solr_utils import replace_reserved
+from kitconcept.solr.services.solr_validation import quoted
+from kitconcept.solr.services.solr_validation import solr_bad_request
 from plone import api
 from zope.component import queryUtility
 
@@ -60,6 +66,7 @@ ERROR_NOT_CONFIGURED = "not_configured"
 ERROR_EMBEDDING_FAILED = "embedding_failed"
 ERROR_GENERATION_FAILED = "generation_failed"
 ERROR_SOLR_UNAVAILABLE = "solr_unavailable"
+ERROR_SEARCH_TIMEOUT = "search_timeout"
 
 CHUNK_FIELD_LIST = "UID,parent_uid,parent_title,chunk_text,path_string,score"
 SOURCE_FIELD_LIST = "UID,Title,Description,Type,path_string"
@@ -100,6 +107,9 @@ def run_rag_search(
         documents carry the denormalized type/creator/date/state of
         their parent, the keyword leg matches parent documents
         directly.
+
+    :raises BadRequest: Solr rejected a retrieval query of a request
+        with extra_filters (see ``rejected_conditions``).
     """
     client = LLMClient(config)
     try:
@@ -114,14 +124,16 @@ def run_rag_search(
             ERROR_SOLR_UNAVAILABLE, "no Solr connection (solr inactive?)"
         )
     try:
-        chunks = search_chunks(
-            conn, vector, security_filter, path_prefix, lang, extra_filters
-        )
+        with rejected_conditions(extra_filters):
+            chunks = search_chunks(
+                conn, vector, security_filter, path_prefix, lang, extra_filters
+            )
         knn_parents = parent_ranking(chunks)
         if config.retrieval == RETRIEVAL_HYBRID:
-            keyword_parents = search_keyword(
-                conn, question, security_filter, path_prefix, lang, extra_filters
-            )
+            with rejected_conditions(extra_filters):
+                keyword_parents = search_keyword(
+                    conn, question, security_filter, path_prefix, lang, extra_filters
+                )
             fused_parents = rrf_fuse([knn_parents, keyword_parents])
         else:
             fused_parents = knn_parents
@@ -132,6 +144,11 @@ def run_rag_search(
             return RagResult()
         context_chunks = assemble_context(conn, chunks, fused_parents)
         sources = build_sources(conn, fused_parents, context_chunks)
+    except SearchTimeLimitExceeded as e:
+        # No answer on a partial retrieval: it would be grounded on
+        # whatever Solr happened to find in time.
+        logger.warning("rag-search: %s", e)
+        return RagResult.failure(ERROR_SEARCH_TIMEOUT, str(e))
     except (SolrConnectionException, OSError) as e:
         # collective.solr raises raw socket errors (e.g.
         # ConnectionRefusedError) when the Solr server is down
@@ -154,6 +171,52 @@ def get_connection():
     return manager.getConnection() if manager is not None else None
 
 
+def rejected_conditions(extra_filters: list[str] | None):
+    """Turn a retrieval query that Solr rejects into a BadRequest.
+
+    Only for a request that carries conditions (extra_filters), and
+    only around the two retrieval queries, which carry them: the
+    conditions can pass the checks of the service and still be wrong
+    for the schema, and then the 400 of Solr is the fault of the
+    request, as on the other search services (solr_bad_request).
+
+    Without conditions no input of the request can make Solr reject a
+    query: the question is escaped, the path prefix and the language
+    are quoted. A 400 is then a fault of the configuration (a vector
+    of the wrong size, a missing field), and so is a 400 for one of
+    the follow-up queries, which carry no input of the request. These
+    stay a Solr error, reported as solr_unavailable.
+    """
+    return solr_bad_request() if extra_filters else nullcontext()
+
+
+def checked(solr_response):
+    """The response, unless Solr gave up the query at the time limit."""
+    check_time_limit(getattr(solr_response, "responseHeader", None))
+    return solr_response
+
+
+def path_filter(path_prefix: str) -> str:
+    """The filter query for the content below a path of the site.
+
+    The path is request input: quoted, so it stays the value of this
+    filter.
+    """
+    portal_path = "/".join(api.portal.get().getPhysicalPath())
+    prefix = portal_path + path_prefix.rstrip("/")
+    return f"path_parents:{quoted(prefix)}"
+
+
+def language_filter(lang: str) -> str:
+    """The filter query for a language (neutral content always matches).
+
+    The language is request input: quoted, so it stays a value of
+    this filter. Escaping alone would not do: it leaves the reserved
+    words (AND, OR, NOT) as they are, and Solr rejects such a query.
+    """
+    return f"Language:({quoted(lang)} OR any)"
+
+
 def format_vector(vector: list[float]) -> str:
     return "[" + ",".join(f"{x:.8f}" for x in vector) + "]"
 
@@ -171,19 +234,18 @@ def search_chunks(
     if extra_filters:
         filter_queries.extend(extra_filters)
     if path_prefix:
-        portal_path = "/".join(api.portal.get().getPhysicalPath())
-        prefix = portal_path + path_prefix.rstrip("/")
-        filter_queries.append(f'path_parents:"{prefix}"')
+        filter_queries.append(path_filter(path_prefix))
     if lang:
-        filter_queries.append(f"Language:({lang} OR any)")
+        filter_queries.append(language_filter(lang))
     response = conn.search(
         q=f"{{!knn f=content_vector topK={TOP_K}}}{format_vector(vector)}",
         fq=filter_queries,
         fl=CHUNK_FIELD_LIST,
         rows=TOP_K,
+        **time_limit_params(),
     )
     try:
-        return list(SolrResponse(response).results())
+        return list(checked(SolrResponse(response)).results())
     finally:
         response.close()
 
@@ -238,19 +300,18 @@ def search_keyword(
     if extra_filters:
         filter_queries.extend(extra_filters)
     if path_prefix:
-        portal_path = "/".join(api.portal.get().getPhysicalPath())
-        prefix = portal_path + path_prefix.rstrip("/")
-        filter_queries.append(f'path_parents:"{prefix}"')
+        filter_queries.append(path_filter(path_prefix))
     if lang:
-        filter_queries.append(f"Language:({lang} OR any)")
+        filter_queries.append(language_filter(lang))
     response = conn.search(
         q=query,
         fq=filter_queries,
         fl="UID",
         rows=TOP_K,
+        **time_limit_params(),
     )
     try:
-        results = SolrResponse(response).results()
+        results = checked(SolrResponse(response)).results()
     finally:
         response.close()
     return [flare["UID"] for flare in results]
@@ -313,9 +374,10 @@ def fetch_leading_chunks(conn, parent_uid: str, limit: int = 2) -> list[dict]:
         sort="chunk_index asc",
         fl=CHUNK_FIELD_LIST,
         rows=limit,
+        **time_limit_params(),
     )
     try:
-        return list(SolrResponse(response).results())
+        return list(checked(SolrResponse(response)).results())
     finally:
         response.close()
 
@@ -371,9 +433,10 @@ def fetch_parents(conn, uids: list[str]) -> dict[str, dict]:
         q=f"UID:({query})",
         fl=SOURCE_FIELD_LIST,
         rows=len(uids),
+        **time_limit_params(),
     )
     try:
-        results = SolrResponse(response).results()
+        results = checked(SolrResponse(response)).results()
     finally:
         response.close()
     return {flare["UID"]: flare for flare in results}

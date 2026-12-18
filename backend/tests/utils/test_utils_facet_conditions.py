@@ -1,5 +1,6 @@
 from kitconcept.solr.services.solr_utils import FacetConditions
 from kitconcept.solr.services.solr_utils import get_facet_fields_result
+from zExceptions import BadRequest
 
 import base64
 import json
@@ -437,3 +438,82 @@ class TestUtilsGetFacetFieldsResult:
             ),
             ({"name": "field2", "label": "y"}, [("baz", 1)]),
         ]
+
+
+class TestUtilsFacetConditionsValidation:
+    """The keys are field names, written into the query: nothing else passes."""
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "Title",
+            "portal_type",
+            "_version_",
+            "_root_",
+            "_text_",
+            "_nest_path_",
+            "_QUERY_",
+            "attr_dc.title",
+            "my-field",
+            "2nd_field",
+            "Straße_s",
+        ],
+    )
+    def test_valid_field_name(self, name):
+        c = FacetConditions({name: {"c": {"foo": True}, "p": "fo", "m": True}})
+        assert c.field_conditions_solr == [f'{{!tag=cf_{name}}}({name}:"foo")']
+        assert c.contains_query == {f"f.{name}.facet.contains": "fo"}
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "x type=join from=Language to=Language v='Title:x'",
+            "x}{!join from=a to=b}Title",
+            "{!join from=a to=b}Title",
+            "_query_:\"{!join from=a to=b v='Title:x'}\" && Language",
+            "*:* || Title",
+            "Title:x || Title",
+            "-Title",
+            "Ti tle",
+            "Title ",
+            "Title\n",
+            "a,b",
+            "a:b",
+            "a=b",
+            "$q",
+            "",
+            "AND",
+            "_query_",
+            "_val_",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "field", [{"c": {"foo": True}}, {"p": "fo"}, {"m": True}, {}]
+    )
+    def test_invalid_field_name(self, name, field):
+        with pytest.raises(BadRequest) as exc_info:
+            FacetConditions({name: field})
+        assert "Invalid field name in 'facet_conditions'" in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            ["Title"],
+            "Title",
+            1,
+            {"Title": "foo"},
+            {"Title": ["foo"]},
+            {"Title": None},
+            {"Title": {"c": ["foo"]}},
+            {"Title": {"c": "foo"}},
+            {"Title": {"p": ["fo"]}},
+            {"Title": {"p": 1}},
+        ],
+    )
+    def test_malformed(self, config):
+        with pytest.raises(BadRequest):
+            FacetConditions(config)
+
+    def test_malformed_encoded(self):
+        with pytest.raises(BadRequest):
+            FacetConditions.from_encoded(encoded(["Title"]))

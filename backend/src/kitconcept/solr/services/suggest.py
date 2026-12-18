@@ -1,8 +1,13 @@
 from .solr import security_filter
 from collective.solr.interfaces import ISolrConnectionManager
+from kitconcept.solr.services.solr_time_limit import check_time_limit
+from kitconcept.solr.services.solr_time_limit import SearchTimeLimitExceeded
+from kitconcept.solr.services.solr_time_limit import time_limit_params
 from kitconcept.solr.services.solr_utils import escape
 from kitconcept.solr.services.solr_utils import replace_reserved
 from kitconcept.solr.services.solr_utils_extra import SolrExtraConditions
+from kitconcept.solr.services.solr_validation import quoted
+from kitconcept.solr.services.solr_validation import solr_bad_request
 from plone import api
 from plone.restapi.interfaces import ISerializeToJson
 from plone.restapi.interfaces import ISerializeToJsonSummary
@@ -89,24 +94,34 @@ class SolrSuggest(Service):
                 *extra_fq,
             ],
             "defType": "lucene",
+            **time_limit_params(),
         }
 
         if lang:
-            d["fq"] = d["fq"] + ["Language:(" + escape(lang) + ")"]
+            # Quoted: the language is one value of this filter, and
+            # a reserved word (AND, OR, NOT) is no query syntax.
+            d["fq"] = d["fq"] + [f"Language:{quoted(lang)}"]
 
         # Optional path scoping: restricts suggestions to a subtree,
         # e.g. a subsite or workspace, matching the local search.
         if path_prefix := self.request.form.get("path_prefix", "").strip():
             portal_path = "/".join(api.portal.get().getPhysicalPath())
             prefix = portal_path + path_prefix.rstrip("/")
-            d["fq"] = d["fq"] + [f'path_parents:"{prefix}"']
+            d["fq"] = d["fq"] + [f"path_parents:{quoted(prefix)}"]
 
-        d["fq"] = " AND ".join(d["fq"])
-        querystring = urllib.parse.urlencode(d)
+        # Each filter is sent as a filter query of its own: Solr applies
+        # all of them, and none can change the meaning of another.
+        querystring = urllib.parse.urlencode(d, doseq=True)
         url = "{}/{}".format(connection.solrBase, f"suggest?{querystring}")
         try:
-            res = connection.doGet(url, {"Accept": "application/json"})
+            with solr_bad_request():
+                res = connection.doGet(url, {"Accept": "application/json"})
             data = json.loads(res.read())
+            try:
+                check_time_limit(data.get("responseHeader"))
+            except SearchTimeLimitExceeded as exc:
+                # No partial result: reported like a missing response
+                data = {"error": str(exc)}
         finally:
             if not connection.persistent:
                 connection.conn.close()

@@ -1,3 +1,4 @@
+from collective.solr.exceptions import SolrConnectionException
 from kitconcept.solr.rag import pipeline as pipeline_module
 from kitconcept.solr.rag.client import LLMClientError
 from kitconcept.solr.rag.config import RagConfig
@@ -14,6 +15,7 @@ from kitconcept.solr.rag.pipeline import run_rag_search
 from kitconcept.solr.rag.pipeline import search_chunks
 from kitconcept.solr.rag.pipeline import search_keyword
 from unittest import mock
+from zExceptions import BadRequest
 
 import pytest
 
@@ -26,6 +28,9 @@ CONFIG = RagConfig(
 )
 
 SECURITY_FQ = "allowedRolesAndUsers:(Anonymous)"
+
+# What collective.solr raises when Solr answers a query with a 400
+REJECTED = SolrConnectionException(400, "Bad Request", "undefined field nosuchfield")
 
 CHUNKS = [
     {
@@ -151,6 +156,61 @@ class TestRunRagSearch:
         assert result.error_code == ERROR_SOLR_UNAVAILABLE
         assert result.answer is None
 
+    @pytest.mark.parametrize("leg", ["search_chunks", "search_keyword"])
+    def test_solr_rejects_the_conditions(self, leg):
+        """A 400 for a retrieval query that carries conditions of the
+        request is a fault of the request."""
+        with (
+            mock.patch.object(pipeline_module, leg, side_effect=REJECTED),
+            pytest.raises(BadRequest) as excinfo,
+        ):
+            run_rag_search("q", CONFIG, SECURITY_FQ, extra_filters=["nosuchfield:x"])
+        assert str(excinfo.value).startswith("Solr rejected the query")
+        # nothing of the message of Solr
+        assert "undefined field" not in str(excinfo.value)
+
+    @pytest.mark.parametrize("leg", ["search_chunks", "search_keyword"])
+    @pytest.mark.parametrize("extra_filters", [None, []])
+    def test_solr_rejects_a_query_without_conditions(self, leg, extra_filters):
+        """Without conditions the request cannot be the cause."""
+        with mock.patch.object(pipeline_module, leg, side_effect=REJECTED):
+            result = run_rag_search(
+                "q", CONFIG, SECURITY_FQ, extra_filters=extra_filters
+            )
+        assert result.error_code == ERROR_SOLR_UNAVAILABLE
+
+    @pytest.mark.parametrize("query", ["fetch_leading_chunks", "fetch_parents"])
+    def test_solr_rejects_a_follow_up_query(self, environment, query):
+        """The follow-up queries carry no input of the request."""
+        # uid-c is found by the keyword search only: its chunks are fetched
+        environment["keyword"].return_value = ["uid-c", "uid-a"]
+        with mock.patch.object(pipeline_module, query, side_effect=REJECTED):
+            result = run_rag_search(
+                "q", CONFIG, SECURITY_FQ, extra_filters=["nosuchfield:x"]
+            )
+        assert result.error_code == ERROR_SOLR_UNAVAILABLE
+
+    @pytest.mark.parametrize("leg", ["search_chunks", "search_keyword"])
+    @pytest.mark.parametrize("httpcode", [500, 503, "000"])
+    def test_other_solr_error_with_conditions(self, leg, httpcode):
+        error = SolrConnectionException(httpcode, "Server Error", "")
+        with mock.patch.object(pipeline_module, leg, side_effect=error):
+            result = run_rag_search(
+                "q", CONFIG, SECURITY_FQ, extra_filters=["nosuchfield:x"]
+            )
+        assert result.error_code == ERROR_SOLR_UNAVAILABLE
+
+    def test_solr_server_down_with_conditions(self):
+        with mock.patch.object(
+            pipeline_module,
+            "search_chunks",
+            side_effect=ConnectionRefusedError(61, "Connection refused"),
+        ):
+            result = run_rag_search(
+                "q", CONFIG, SECURITY_FQ, extra_filters=["nosuchfield:x"]
+            )
+        assert result.error_code == ERROR_SOLR_UNAVAILABLE
+
     def test_no_chunks_found_is_not_an_error(self, environment):
         with mock.patch.object(pipeline_module, "search_chunks", return_value=[]):
             result = run_rag_search("q", CONFIG, SECURITY_FQ)
@@ -225,9 +285,26 @@ class TestSearchChunks:
         params = self.search_params(conn, path_prefix="/documents/")
         assert 'path_parents:"/plone/documents"' in params["fq"]
 
+    def test_path_prefix_is_quoted(self, conn):
+        # the path is request input: it stays the value of its filter
+        params = self.search_params(conn, path_prefix='/a" && x:"y\\')
+        assert 'path_parents:"/plone/a\\" && x:\\"y\\\\"' in params["fq"]
+
     def test_language_filter(self, conn):
         params = self.search_params(conn, lang="en")
-        assert "Language:(en OR any)" in params["fq"]
+        assert 'Language:("en" OR any)' in params["fq"]
+
+    def test_language_is_quoted(self, conn):
+        # the language is request input: it stays a value of its filter
+        params = self.search_params(conn, lang='en) && x:"y\\" && Language:(en')
+        assert (
+            'Language:("en) && x:\\"y\\\\\\" && Language:(en" OR any)' in params["fq"]
+        )
+
+    @pytest.mark.parametrize("lang", ["AND", "OR", "NOT", "en AND"])
+    def test_reserved_word_as_language_is_quoted(self, conn, lang):
+        params = self.search_params(conn, lang=lang)
+        assert f'Language:("{lang}" OR any)' in params["fq"]
 
     def test_extra_filters_applied(self, conn):
         # the search dialog's filter chips restrict the grounding
@@ -379,6 +456,16 @@ class TestSearchKeyword:
             solr_response.return_value.results.return_value = []
             search_keyword(conn, "usb stick?", SECURITY_FQ, **kwargs)
         return conn.search.call_args.kwargs
+
+    def test_language_is_quoted(self, conn):
+        params = self.fake_search(conn, lang='en) && x:"y\\" && Language:(en')
+        assert (
+            'Language:("en) && x:\\"y\\\\\\" && Language:(en" OR any)' in params["fq"]
+        )
+
+    def test_path_prefix_is_quoted(self, conn):
+        params = self.fake_search(conn, path_prefix='/a" && x:"y\\')
+        assert 'path_parents:"/plone/a\\" && x:\\"y\\\\"' in params["fq"]
 
     def test_query_is_exact_copy_of_solr_main_query(self, conn):
         """Pin the scoring expression to the @solr main query.

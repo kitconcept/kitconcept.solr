@@ -3,6 +3,11 @@ import { useCallback, useMemo } from 'react';
 import { ShowMoreIndicator } from './ShowMoreIndicator';
 import { SearchConditionsFieldSearch } from './SearchConditionsFieldSearch';
 import { useIntl } from 'react-intl';
+import {
+  FACET_KEY_CONTAINS,
+  FACET_KEY_MORE,
+  FACET_KEY_SELECTED,
+} from './facetConditionKeys';
 
 // Hardcoded ATM and MUST match the value in kitconcept.solr
 const limit_less = 5;
@@ -33,11 +38,14 @@ export const SearchConditionsField = ({
     (value, checked) => setC(name, value, checked),
     [setC, name],
   );
-  const condition = useMemo(() => c[name]?.c || empty, [c, name]);
+  const condition = useMemo(
+    () => c[name]?.[FACET_KEY_SELECTED] || empty,
+    [c, name],
+  );
   const setContains = (contains) => setP(name, contains);
-  const contains = c[name]?.p;
+  const contains = c[name]?.[FACET_KEY_CONTAINS];
   const setMore = (more) => setM(name, more);
-  const more = c[name]?.m;
+  const more = c[name]?.[FACET_KEY_MORE];
 
   // Strip the last value which is appended to signal that
   // there are more values
