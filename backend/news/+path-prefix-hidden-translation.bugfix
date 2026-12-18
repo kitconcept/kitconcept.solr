@@ -1,1 +1,0 @@
-The `@solr` service no longer answers with a 401 for a `path_prefix` folder that has a translation that the user may not view (with `plone.app.multilingual` before 8.2.4). @reebalazs

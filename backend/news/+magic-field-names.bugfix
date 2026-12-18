@@ -1,1 +1,0 @@
-Reject the magic field names `_query_` and `_val_` of the Solr query parser as field names of `extra_conditions` and `facet_conditions`. @reebalazs

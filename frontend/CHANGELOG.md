@@ -8,6 +8,16 @@
 
 <!-- towncrier release notes start -->
 
+## 3.0.0-alpha.5 (2026-12-18)
+
+### Internal
+
+- Name the keys of `facet_conditions` (`c`, `p`, `m`) with constants. @reebalazs 
+
+### Documentation
+
+- Added credits to the German Aerospace Center (DLR) as sponsor to the README. 
+
 ## 3.0.0-alpha.4 (2026-12-09)
 
 ### Bugfix
