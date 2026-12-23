@@ -2,15 +2,14 @@
 # https://github.com/plone/meta/tree/main/src/plone/meta/default
 # See the inline comments on how to expand/tweak this configuration file
 name: Meta
+# The triggers below are maintained by hand, the way current plone/meta
+# generates them: every push runs the CI, on every branch. Keep them when
+# the file is regenerated.
 on:
   push:
-    branches:
-      - master
-      - main
+  # Pull requests from forks: the push above runs in the fork, not here.
+  # The jobs skip pull requests from this repository, the push covers them.
   pull_request:
-    branches:
-      - master
-      - main
   workflow_dispatch:
 
 ##
@@ -25,15 +24,22 @@ on:
 
 jobs:
   qa:
-    uses: plone/meta/.github/workflows/qa.yml@1.0.0
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.event.pull_request.base.repo.full_name
+    uses: plone/meta/.github/workflows/qa.yml@2.5.1
   test:
-    uses: plone/meta/.github/workflows/test.yml@1.0.0
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.event.pull_request.base.repo.full_name
+    uses: plone/meta/.github/workflows/test.yml@2.5.1
+    with:
+       py-versions: '["3.11", "3.10"]'
   coverage:
-    uses: plone/meta/.github/workflows/coverage.yml@1.0.0
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.event.pull_request.base.repo.full_name
+    uses: plone/meta/.github/workflows/coverage.yml@2.5.1
   dependencies:
-    uses: plone/meta/.github/workflows/dependencies.yml@1.0.0
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.event.pull_request.base.repo.full_name
+    uses: plone/meta/.github/workflows/dependencies.yml@2.5.1
   release_ready:
-    uses: plone/meta/.github/workflows/release_ready.yml@1.0.0
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.event.pull_request.base.repo.full_name
+    uses: plone/meta/.github/workflows/release_ready.yml@2.5.1
 
 ##
 # To modify the list of default jobs being created add in .meta.toml:
