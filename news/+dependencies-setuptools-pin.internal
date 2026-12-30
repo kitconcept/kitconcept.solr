@@ -1,0 +1,1 @@
+Pin setuptools below 82 for the dependency check, which needs `pkg_resources`. @reebalazs

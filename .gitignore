@@ -50,6 +50,8 @@ local.cfg
 
 constraints-mxdev.txt
 requirements-mxdev.txt
+.mxdev_cache/
+/.venv
 
 ##
 # Add extra configuration options in .meta.toml:

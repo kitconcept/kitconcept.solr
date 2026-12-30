@@ -30,15 +30,19 @@ line_length = 79
 extra_lines = """
 constraints-mxdev.txt
 requirements-mxdev.txt
+.mxdev_cache/
+/.venv
 """
 
 [tox]
 test_runner = "pytest"
 test_path = "/tests"
 use_mxdev = true
+constrain_package_deps = "true"
 
 [github]
-ref = "1.0.0"
+ref = "2.5.1"
+py_versions = '["3.11", "3.10"]'
 jobs = [
     "qa",
     "test",
