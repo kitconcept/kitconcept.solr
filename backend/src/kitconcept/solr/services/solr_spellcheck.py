@@ -9,13 +9,18 @@ can find carries along any other.
 
 So the service verifies the words itself. It asks Solr, with the
 filters of the search, how many documents the user finds for each word
-that the spellcheck part would tell, and then:
+that the spellcheck part would tell, and whether one of them has the
+word as a whole: the text fields split some words that the dictionary
+keeps (at a dot, an underscore, an @, between letters and digits), so a
+search for such a word also finds a document with one of its parts.
+Then:
 
-- a suggestion is kept only if the user finds something for each of
-  its words;
-- a collation is kept only if the user finds something for each of its
-  corrections;
-- every frequency is the number of documents that the user finds.
+- a suggestion is kept only if the user finds each of its words, as a
+  whole;
+- a collation is kept only if the user finds each of its corrections,
+  as a whole;
+- every frequency is the number of documents that the user finds with a
+  search for the word.
 
 What Solr sends (with ``spellcheck.extendedResults``, which the shipped
 configuration sets):
@@ -45,7 +50,7 @@ MAX_COLLATION_TRIES = 10
 # at most four suggestions (spellcheck.count of the shipped
 # configuration), and a suggestion is one word, or two with the
 # word-break dictionary: 40 covers a search with some five misspelled
-# words completely. Each word is one facet query of the request that
+# words completely. Each word is two facet queries of the request that
 # verifies them, so the number also limits what that request costs.
 # The words beyond it are not verified, and so they are removed.
 MAX_VERIFIED_WORDS = 40
@@ -107,14 +112,21 @@ def _count(text, counts: dict) -> int:
     return min(counts.get(word, 0) for word in words)
 
 
-def _filtered_suggestions(suggestions, counts: dict) -> list:
+def _whole_count(text, counts: dict, whole_words: set) -> int:
+    """The count, but 0 if the user does not find each word as a whole."""
+    if not whole_words.issuperset(_words(text)):
+        return 0
+    return _count(text, counts)
+
+
+def _filtered_suggestions(suggestions, counts: dict, whole_words: set) -> list:
     result = []
     for original, info in _pairs(suggestions):
         if not isinstance(info, dict):
             continue
         kept = []
         for suggestion in info.get("suggestion") or []:
-            count = _count(_suggested(suggestion), counts)
+            count = _whole_count(_suggested(suggestion), counts, whole_words)
             if count == 0:
                 continue
             if isinstance(suggestion, dict) and "freq" in suggestion:
@@ -131,7 +143,7 @@ def _filtered_suggestions(suggestions, counts: dict) -> list:
     return result
 
 
-def _filtered_collation(collation, counts: dict) -> dict | None:
+def _filtered_collation(collation, counts: dict, whole_words: set) -> dict | None:
     """The collation, or None if the user cannot find one of its words."""
     if not isinstance(collation, dict):
         # Without the extended results a collation is the corrected
@@ -139,7 +151,7 @@ def _filtered_collation(collation, counts: dict) -> dict | None:
         return None
     corrections = []
     for original, correction in _pairs(collation.get("misspellingsAndCorrections")):
-        found = _count(correction, counts) > 0
+        found = _whole_count(correction, counts, whole_words) > 0
         if original == correction:
             # No correction: Solr lists a typed word that it has in its
             # dictionary. For a word that the user cannot find this is
@@ -152,20 +164,24 @@ def _filtered_collation(collation, counts: dict) -> dict | None:
     return {**collation, "misspellingsAndCorrections": corrections}
 
 
-def filtered_spellcheck(spellcheck: dict, counts: dict) -> dict:
+def filtered_spellcheck(spellcheck: dict, counts: dict, whole_words: set) -> dict:
     """The spellcheck part with only what the user can find.
 
     `counts` holds, for each verified word, how many documents the user
-    finds for it. Nothing is added and nothing is reordered. At most
-    one collation is left: the first one that can be kept.
+    finds with a search for it, and `whole_words` those of the words
+    that the user finds as a whole. Nothing is added and nothing is
+    reordered. At most one collation is left: the first one that can be
+    kept.
     """
     result = dict(spellcheck)
     if "suggestions" in result:
-        result["suggestions"] = _filtered_suggestions(result["suggestions"], counts)
+        result["suggestions"] = _filtered_suggestions(
+            result["suggestions"], counts, whole_words
+        )
     if "collations" in result:
         result["collations"] = []
         for name, collation in _pairs(spellcheck["collations"]):
-            kept = _filtered_collation(collation, counts)
+            kept = _filtered_collation(collation, counts, whole_words)
             if kept is not None:
                 result["collations"] = [name, kept]
                 break

@@ -6,6 +6,7 @@ with the counts of documents that the user finds for each word.
 
 from kitconcept.solr.services.solr import SolrSearch
 from kitconcept.solr.services.solr import text_query
+from kitconcept.solr.services.solr import whole_word_query
 from kitconcept.solr.services.solr_spellcheck import collation_params
 from kitconcept.solr.services.solr_spellcheck import emptied_spellcheck
 from kitconcept.solr.services.solr_spellcheck import filtered_spellcheck
@@ -138,7 +139,7 @@ class TestWordsToVerify:
     )
     def test_other_forms_give_no_words(self, spellcheck):
         assert words_to_verify(spellcheck) == []
-        filtered = filtered_spellcheck(spellcheck, {})
+        filtered = filtered_spellcheck(spellcheck, {}, set())
         assert filtered["suggestions"] == []
         if "collations" in spellcheck:
             assert filtered["collations"] in (
@@ -148,10 +149,17 @@ class TestWordsToVerify:
 
 
 class TestFilteredSuggestions:
-    def filtered(self, suggestions: list, counts: dict | None = None) -> list:
+    def filtered(
+        self,
+        suggestions: list,
+        counts: dict | None = None,
+        whole_words: set | None = None,
+    ) -> list:
+        counts = COUNTS if counts is None else counts
+        whole_words = set(counts) if whole_words is None else whole_words
         spellcheck = {"suggestions": suggestions, "correctlySpelled": False}
         original = copy.deepcopy(spellcheck)
-        result = filtered_spellcheck(spellcheck, COUNTS if counts is None else counts)
+        result = filtered_spellcheck(spellcheck, counts, whole_words)
         # the answer of Solr is not changed, the other keys are passed on
         assert spellcheck == original
         assert result["correctlySpelled"] is False
@@ -247,6 +255,29 @@ class TestFilteredSuggestions:
         assert self.filtered(suggestions) == ["budgte", entry([("budget", 3)])]
         assert self.filtered(suggestions, counts={}) == []
 
+    def test_word_that_is_not_found_as_a_whole_is_removed(self):
+        # a search finds documents for both words
+        suggestions = ["budgte", entry([("budget", 9), ("harbour", 4)])]
+        assert self.filtered(suggestions, whole_words={"harbour"}) == [
+            "budgte",
+            entry([("harbour", 1)]),
+        ]
+        assert self.filtered(suggestions, whole_words=set()) == []
+        # each word of a suggestion counts
+        suggestions = ["harbourtimetable", entry([("harbour timetable", 9)])]
+        assert self.filtered(suggestions, whole_words={"harbour"}) == []
+
+    def test_word_that_a_search_does_not_find_is_removed(self):
+        suggestions = ["budgte", entry([("budget", 9)])]
+        assert self.filtered(suggestions, {"budget": 0}, {"budget"}) == []
+
+    def test_frequency_of_the_typed_word_is_what_a_search_finds(self):
+        suggestions = ["harbour", entry([("budget", 9)], orig_freq=7)]
+        assert self.filtered(suggestions, whole_words={"budget"}) == [
+            "harbour",
+            entry([("budget", 3)], orig_freq=1),
+        ]
+
     def test_without_the_extended_results(self):
         suggestions = [
             "budgte",
@@ -264,16 +295,18 @@ class TestFilteredSuggestions:
 
 
 class TestFilteredCollations:
-    def filtered(self, *collations: dict) -> list:
+    def filtered(self, *collations: dict, whole_words: set | None = None) -> list:
+        whole_words = set(COUNTS) if whole_words is None else whole_words
         items = [item for one in collations for item in ("collation", one)]
         spellcheck = {"suggestions": [], "collations": items}
         original = copy.deepcopy(spellcheck)
-        result = filtered_spellcheck(spellcheck, COUNTS)
+        result = filtered_spellcheck(spellcheck, COUNTS, whole_words)
         assert spellcheck == original
         return result["collations"]
 
     def test_no_collations_key_stays_absent(self):
-        assert "collations" not in filtered_spellcheck({"suggestions": []}, COUNTS)
+        filtered = filtered_spellcheck({"suggestions": []}, COUNTS, set(COUNTS))
+        assert "collations" not in filtered
 
     def test_no_collations(self):
         assert self.filtered() == []
@@ -318,6 +351,17 @@ class TestFilteredCollations:
         assert self.filtered(one) == [
             "collation",
             collation(("budgte", "budget"), hits=3),
+        ]
+
+    def test_word_that_is_not_found_as_a_whole(self):
+        # as a correction: the collation is removed
+        one = collation(("budgte", "budget"), ("harbuor", "harbour"))
+        assert self.filtered(one, whole_words={"budget"}) == []
+        # as its own correction: it is not listed
+        one = collation(("harbour", "harbour"), ("budgte", "budget"))
+        assert self.filtered(one, whole_words={"budget"}) == [
+            "collation",
+            collation(("budgte", "budget")),
         ]
 
     def test_collation_without_the_extended_results_is_removed(self):
@@ -379,7 +423,14 @@ class TestVerifySpellcheck:
         service.search_solr.assert_not_called()
 
     def test_one_request_for_all_the_words(self):
-        service = self.service({"w0": 0, "w1": 3, "w2": 0})
+        service = self.service({
+            "w0": 0,
+            "w1": 3,
+            "w2": 0,
+            "whole0": 0,
+            "whole1": 2,
+            "whole2": 0,
+        })
         result = {
             "spellcheck": {
                 "suggestions": [
@@ -402,6 +453,9 @@ class TestVerifySpellcheck:
                     "{!key=w0}" + text_query("budgte"),
                     "{!key=w1}" + text_query("budget"),
                     "{!key=w2}" + text_query("budgie"),
+                    "{!key=whole0}" + whole_word_query("budgte"),
+                    "{!key=whole1}" + whole_word_query("budget"),
+                    "{!key=whole2}" + whole_word_query("budgie"),
                 ],
             }
         )
@@ -413,20 +467,41 @@ class TestVerifySpellcheck:
         ]
 
     def test_word_is_escaped_in_the_request(self):
-        service = self.service({"w0": 0, "w1": 0, "w2": 0, "w3": 0})
+        service = self.service({
+            f"{key}{index}": 0 for key in ("w", "whole") for index in range(4)
+        })
         result = {"spellcheck": {"suggestions": ["a", entry([('x") OR (*:*', 1)])]}}
         service.verify_spellcheck(result, QUERY)
         queries = service.search_solr.call_args.kwargs["query"]["facet.query"]
-        assert len(queries) == 4
+        assert len(queries) == 2 * 4
         assert queries[1] == "{!key=w1}" + text_query('x")')
         assert 'Title:(x\\"\\))^5' in queries[1]
         assert queries[2] == "{!key=w2}" + text_query("OR")
         assert "Title:(or)^5" in queries[2]
         assert queries[3] == "{!key=w3}" + text_query("(*:*")
+        assert queries[5] == "{!key=whole1}" + whole_word_query('x")')
+        assert '{!term f=suggest v="x\\")"}' in queries[5]
+        assert '{!term f=suggest v="OR"}' in queries[6]
+        assert '{!term f=suggest v="(*:*"}' in queries[7]
+
+    def test_whole_word_query(self):
+        assert whole_word_query("some.word") == (
+            '+({!term f=suggest v="some.word"}'
+            ' OR {!term f=Description v="some.word"}'
+            ' OR {!term f=default v="some.word"}'
+            ' OR {!term f=body_text v="some.word"}'
+            ' OR {!term f=SearchableText v="some.word"}) -showinsearch:False'
+        )
+        # a quote and a backslash do not end the value
+        assert '{!term f=suggest v="a\\"b\\\\"}' in whole_word_query('a"b\\')
 
     def test_limit_of_the_words(self):
         words = [f"word{index}" for index in range(MAX_VERIFIED_WORDS + 5)]
-        counted = {f"w{index}": 1 for index in range(MAX_VERIFIED_WORDS)}
+        counted = {
+            f"{key}{index}": 1
+            for key in ("w", "whole")
+            for index in range(MAX_VERIFIED_WORDS)
+        }
         service = self.service(counted)
         result = {
             "spellcheck": {
@@ -438,7 +513,7 @@ class TestVerifySpellcheck:
         }
         service.verify_spellcheck(result, QUERY)
         queries = service.search_solr.call_args.kwargs["query"]["facet.query"]
-        assert len(queries) == MAX_VERIFIED_WORDS
+        assert len(queries) == 2 * MAX_VERIFIED_WORDS
         # the words beyond the limit are not verified: they are removed
         assert result["spellcheck"]["suggestions"] == [
             "typed",
