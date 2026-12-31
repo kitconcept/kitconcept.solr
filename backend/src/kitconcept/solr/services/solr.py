@@ -105,6 +105,36 @@ def text_query(query: str) -> str:
     )
 
 
+# The fields in which a word is looked up as a whole: the field that Solr
+# builds the spellcheck dictionary from, and the analyzed text fields.
+WHOLE_WORD_FIELDS = (
+    "suggest",
+    "Description",
+    "default",
+    "body_text",
+    "SearchableText",
+)
+
+
+def whole_word_query(word: str) -> str:
+    """The Solr query for the documents that have the word as a whole.
+
+    `word` is a word of the spellcheck dictionary. The query for a
+    search text splits some of these words (at a dot, an underscore, an
+    @, between letters and digits), and then it finds a document that
+    has only one of the parts. Here the word is looked up as the term
+    that it is in the dictionary, and it is not analyzed again. The
+    dictionary has only the titles: a word that is found in another
+    text of a document counts as well, if it is a whole term there.
+
+    The word is a quoted value, so nothing in it is query syntax.
+    """
+    terms = " OR ".join(
+        f"{{!term f={field} v={quoted(word)}}}" for field in WHOLE_WORD_FIELDS
+    )
+    return f"+({terms}) -showinsearch:False"
+
+
 re_relative_path = re.compile("^/+")
 re_is_excluding = re.compile("/$")
 
@@ -336,15 +366,23 @@ class SolrSearch(Service):
             header.pop("params", None)
         return result
 
-    def spellcheck_counts(self, words: list[str], query: dict) -> dict:
-        """How many documents the user finds for each of the words.
+    def spellcheck_counts(
+        self, words: list[str], query: dict
+    ) -> tuple[dict[str, int], set[str]]:
+        """What the user finds for each of the words.
 
-        One request for all of them: a facet query for each word, the
-        query that the service sends for a search text, counted over
-        what the filters of the search leave. The permission filter is
-        one of them, so these are the documents of the user.
+        Returns how many documents the user finds with a search for
+        each word, and the words that the user finds as a whole: a
+        search also finds a document that has only a part of the word.
+
+        One request for all of them: two facet queries for each word,
+        the query that the service sends for a search text and the one
+        for the whole word, counted over what the filters of the search
+        leave. The permission filter is one of them, so these are the
+        documents of the user.
         """
         keys = {f"w{index}": word for index, word in enumerate(words)}
+        whole_keys = {f"whole{index}": word for index, word in enumerate(words)}
         result = self.search_solr(
             query={
                 "q": "*:*",
@@ -354,11 +392,17 @@ class SolrSearch(Service):
                 "facet": "true",
                 "facet.query": [
                     f"{{!key={key}}}{text_query(word)}" for key, word in keys.items()
+                ]
+                + [
+                    f"{{!key={key}}}{whole_word_query(word)}"
+                    for key, word in whole_keys.items()
                 ],
             }
         )
         counted = result["facet_counts"]["facet_queries"]
-        return {word: int(counted[key]) for key, word in keys.items()}
+        counts = {word: int(counted[key]) for key, word in keys.items()}
+        whole_words = {word for key, word in whole_keys.items() if int(counted[key])}
+        return counts, whole_words
 
     def verify_spellcheck(self, result: dict, query: dict) -> None:
         """Leave in the spellcheck part only what the user can find.
@@ -371,8 +415,10 @@ class SolrSearch(Service):
             return
         try:
             words = words_to_verify(spellcheck)[:MAX_VERIFIED_WORDS]
-            counts = self.spellcheck_counts(words, query) if words else {}
-            result["spellcheck"] = filtered_spellcheck(spellcheck, counts)
+            counts, whole_words = (
+                self.spellcheck_counts(words, query) if words else ({}, set())
+            )
+            result["spellcheck"] = filtered_spellcheck(spellcheck, counts, whole_words)
         except ConflictError:
             raise
         except Exception:

@@ -11,6 +11,7 @@ from collective.solr.exceptions import SolrConnectionException
 from collective.solr.solr import SolrConnection
 from kitconcept.solr.services import solr as solr_module
 from kitconcept.solr.services.solr import text_query
+from kitconcept.solr.services.solr import whole_word_query
 from kitconcept.solr.services.solr_spellcheck import MAX_COLLATION_TRIES
 from kitconcept.solr.services.solr_spellcheck import MAX_COLLATIONS
 from unittest import mock
@@ -20,6 +21,7 @@ import json
 import logging
 import pytest
 import re
+import requests
 
 
 def page(doc_id: str, title: str, text: str = "", **kw) -> dict:
@@ -520,7 +522,8 @@ class TestRequestsToSolr(Base):
         assert len(main["fq"]) >= 4
         assert verification["rows"] == 0
         assert verification["timeAllowed"] == main["timeAllowed"]
-        # each word once, with the query of the service for a search text
+        # each word once with the query of the service for a search
+        # text, and once with the query for the whole word
         words = [
             "markex",
             "marked",
@@ -532,13 +535,17 @@ class TestRequestsToSolr(Base):
         ]
         assert verification["facet.query"] == [
             f"{{!key=w{index}}}{text_query(word)}" for index, word in enumerate(words)
+        ] + [
+            f"{{!key=whole{index}}}{whole_word_query(word)}"
+            for index, word in enumerate(words)
         ]
 
     def test_limit_of_the_words(self, requests_to_solr):
         with mock.patch.object(solr_module, "MAX_VERIFIED_WORDS", 3):
             data = self.search("anonymous", "markex harbuor")
         verification = requests_to_solr[1]
-        assert len(verification["facet.query"]) == 3
+        # two facet queries for each word
+        assert len(verification["facet.query"]) == 2 * 3
         # the typed word and the first two suggestions were verified:
         # the others are left out
         assert suggestions(data) == {"markex": ["marked", "marker"]}
@@ -609,3 +616,200 @@ class TestVerificationFails(Base):
         with caplog.at_level(logging.INFO, logger="kitconcept.solr"):
             self.search("anonymous", q, collate)
         assert [r for r in caplog.records if r.name == "kitconcept.solr"] == []
+
+
+class TestWordsThatTheTextFieldsSplit(Base):
+    """A word is verified as a whole, not by one of its parts.
+
+    The dictionary keeps a word with a digit, a dot, an underscore or
+    an @ in it. The text fields split it, so a search for it also finds
+    a document that has only one of the parts.
+    """
+
+    @pytest.fixture(scope="class")
+    def contents(self) -> list:
+        return [
+            # Public: one part of a word that is in a private title...
+            public("voucher-overview", "Voucher overview"),
+            public("orchard-visit", "Orchard visit"),
+            public("meadow-walk", "Meadow walk"),
+            public("miller-family", "Miller family"),
+            # ...and words of the same kind in public titles
+            public("budget-overview", "Quarterly budget overview"),
+            public("tariff", "Tariff2031 overview"),
+            public("lantern", "Lantern.festival overview"),
+            public("pebble", "Pebble_garden overview"),
+            public("contact", "Write to office@example.com"),
+            # Private: an anonymous user cannot find these.
+            page("hidden-voucher", "Voucher2031 conditions"),
+            page("hidden-orchard", "Orchard.project agenda"),
+            page("hidden-meadow", "Meadow_falcon agenda"),
+            page("hidden-contact", "Write to robin.miller@example.org"),
+            page("hidden-tariff", "Tariff2031 agenda"),
+        ]
+
+    HIDDEN = (
+        "voucher2031",
+        "orchard.project",
+        "meadow_falcon",
+        "robin.miller@example.org",
+    )
+
+    # the search, and the hidden word that Solr suggests for it
+    CASES = (
+        # a misspelling
+        ("voucher2032", "voucher2031"),
+        ("orchard.projekt", "orchard.project"),
+        ("meadow_falcno", "meadow_falcon"),
+        ("robin.miler@example.org", "robin.miller@example.org"),
+        # a beginning
+        ("vouch", "voucher2031"),
+        ("orchar", "orchard.project"),
+        ("orchard.pro", "orchard.project"),
+        ("meado", "meadow_falcon"),
+        ("meadow_fal", "meadow_falcon"),
+        ("robin", "robin.miller@example.org"),
+        # with another misspelled word, that the user can find
+        ("voucher2032 budgte", "voucher2031"),
+        ("meadow_falcno budgte", "meadow_falcon"),
+    )
+
+    @staticmethod
+    def suggested(data: dict) -> set:
+        return {word for words in suggestions(data).values() for word in words}
+
+    @pytest.mark.parametrize("q,hidden", CASES)
+    @pytest.mark.parametrize("collate", COLLATE)
+    def test_anonymous(self, q, hidden, collate):
+        response = self.get("anonymous", q, collate)
+        assert not self.suggested(response.json()) & set(self.HIDDEN)
+        # nowhere in the answer: not in a collation, not in the
+        # corrections of a search that was run again
+        for word in self.HIDDEN:
+            assert word not in response.text.lower()
+
+    @pytest.mark.parametrize("q,hidden", CASES)
+    def test_user_who_may_see_the_pages(self, q, hidden):
+        assert hidden in self.suggested(self.search("manager", q))
+
+    @pytest.mark.parametrize("q,hidden", CASES)
+    def test_requests(self, requests_to_solr, q, hidden):
+        self.search("anonymous", q)
+        assert [is_verification(params) for params in requests_to_solr] == [False, True]
+
+    @pytest.mark.parametrize("hidden", HIDDEN)
+    @pytest.mark.parametrize("pattern", ["{}", "{} budgte"])
+    @pytest.mark.parametrize("collate", COLLATE)
+    def test_typed_exactly(self, hidden, pattern, collate):
+        """Solr lists a word of its dictionary as its own correction."""
+        data = self.search("anonymous", pattern.format(hidden), collate)
+        assert hidden not in self.suggested(data)
+        for collation in data["spellcheck"].get("collations", [])[1::2]:
+            assert hidden not in collation["misspellingsAndCorrections"]
+        assert hidden not in data.get("collation_misspellings", [])
+
+    @pytest.mark.parametrize("who", ["anonymous", "manager"])
+    @pytest.mark.parametrize(
+        "q,word",
+        [
+            ("budgte", "budget"),
+            ("vouche", "voucher"),
+            ("orchar", "orchard"),
+            ("meado", "meadow"),
+            ("tariff2032", "tariff2031"),
+            ("lantern.festivel", "lantern.festival"),
+            ("pebble_gardne", "pebble_garden"),
+            ("offic", "office@example.com"),
+        ],
+    )
+    def test_words_that_the_user_finds_are_suggested(self, who, q, word):
+        data = self.search(who, q)
+        assert word in self.suggested(data)
+        # the frequency stays the number of documents that a search finds
+        assert frequencies(data)[word] == self.count(who, word) > 0
+
+    @pytest.mark.parametrize("who", ["anonymous", "manager"])
+    def test_correction_with_the_whole_word(self, who):
+        data = self.search(who, "tariff2032", "true")
+        corrections = data["spellcheck"]["collations"][1]["misspellingsAndCorrections"]
+        assert set(corrections) == {"tariff2032", "tariff2031"}
+
+    @pytest.mark.parametrize(
+        "word",
+        [
+            # each has a part that a search finds
+            'voucher"}',
+            'voucher"',
+            "voucher\\",
+            'voucher\\"}',
+            "voucher'}",
+            'voucher"}OR{!term',
+            'voucher")OR(suggest:voucher',
+            'voucher"}voucher{!lucene',
+            "suggest:voucher",
+            "{!lucene}voucher",
+            "voucher)OR(voucher",
+            "voucher*",
+            "voucher~1",
+            "+voucher",
+            # and other syntax
+            "*",
+            "*:*",
+            "$q",
+            "[*",
+            '"',
+            "\\",
+        ],
+    )
+    def test_word_is_no_query_syntax(self, requests_to_solr, word):
+        """Whatever Solr suggests, the word is looked up as it is."""
+        search = SolrConnection.search
+
+        def with_the_word(self, **params):
+            response = search(self, **params)
+            if is_verification(params):
+                return response
+            data = json.loads(response.read())
+            info = data["spellcheck"]["suggestions"][1]
+            info["suggestion"] = [
+                {"word": word, "freq": 1},
+                {"word": "voucher", "freq": 1},
+            ]
+            return io.BytesIO(json.dumps(data).encode())
+
+        with mock.patch.object(SolrConnection, "search", with_the_word):
+            data = self.search("anonymous", "vouche")
+        # The words were verified: the other one is still suggested.
+        assert self.suggested(data) == {"voucher"}
+
+
+class TestPageNotShownInTheSearch(Base):
+    """A page with `showinsearch` switched off does not make a word pass."""
+
+    @pytest.fixture(scope="class")
+    def contents(self) -> list:
+        return [
+            public("compass-overview", "Compass overview"),
+            public("not-shown", "Compass2031 agenda"),
+        ]
+
+    @pytest.fixture(scope="class", autouse=True)
+    def _not_shown(self, _init, portal_with_content, solr_port):
+        update = {
+            "UID": portal_with_content["not-shown"].UID(),
+            "showinsearch": {"set": False},
+        }
+        response = requests.post(
+            f"http://localhost:{solr_port}/solr/plone/update?commit=true",
+            json=[update],
+            timeout=30,
+        )
+        assert response.status_code == 200, response.text
+
+    @pytest.mark.parametrize("who", ["anonymous", "manager"])
+    @pytest.mark.parametrize("q", ["compass2032", "compas"])
+    def test_word_is_not_suggested(self, requests_to_solr, who, q):
+        response = self.get(who, q)
+        assert "compass2031" not in response.text.lower()
+        # Solr did suggest it: it was verified
+        assert any("compass2031" in x for x in requests_to_solr[1]["facet.query"])
